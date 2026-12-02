@@ -1,0 +1,70 @@
+ZENATA - FREEPOOL / EVP / EXCEL AUTOMATIQUES
+Version zps-freepool-evp-20261124-v4 - 24 novembre 2026
+
+Le stock visible dans votre version V3 est conserve. Le probleme des
+conteneurs UNCLASSIFIED et des EVP venait de l'absence des regles de
+reference ISO/EVP dans la nouvelle base SQL Server.
+
+CORRECTIONS
+- Livraison : EDO, Creer un EDO, Aucun EDO. Restitution : ERO, Creer un
+  ERO, Aucun ERO. Plus de message generique EDO ou ERO dans ces contextes.
+- Initialisation automatique des regles ISO manquantes et des facteurs du
+  modele Freepool utilise par l'application :20 pieds=1,40 pieds=2,
+  45 pieds=2,25. Les regles personnalisees existantes restent prioritaires.
+- 45G1 est un40 pieds High Cube, donc facteur40 pieds. L5G1 est un45 pieds.
+  Les codes ISO non repertories restent signales ; aucun EVP n'est invente.
+- Ecran Freepool, export manuel et pieces jointes des jobs utilisent les
+  memes regles versionnees de SQL Server, a la date du rapport.
+- Excel manuel ouvre RECAP en premier : quantites par type/armateur,
+  EVP connus, nombre de conteneurs et EVP restant a verifier, puis TOTAL.
+  Colonnes elargies, en-tetes colores, parametres lisibles. Les facteurs
+  affiches dans les parametres manuels sont ceux effectivement utilises.
+- Rapports automatiques standard ET fin de shift : RECAP en premier,
+  classification et EVP dans Stock, synthese par client avec EVP connus
+  et nombre a verifier. Les filtres client/armateur sont conserves.
+
+MISE A JOUR SUR208
+1. Arreter le lanceur actuel avec Ctrl+C et sauvegarder le dossier actuel
+   et la base toszps.
+2. Copier le CONTENU du nouveau dossier ZENATA-RUNTIME-AUTONOME dans votre
+   dossier habituel, accepter les remplacements SANS VIDER LE DOSSIER.
+   Conserver .state, api\appsettings.Local.json, node_modules et le meme
+   compte Windows. SMTP, programmations, comptes et donnees restent conserves.
+3. Double-cliquer DEMARRER-ZENATA.cmd. Compilation automatique avec le SDK
+   deja installe, controles locaux, puis SQL18/20/21 si necessaires.
+   SQL21 ajoute les regles manquantes sans remplacer les regles existantes
+   ni modifier le stock. Aucun script SQL manuel ni import Supabase requis.
+4. Ouvrir http://172.17.18.208:9091/ et faire Ctrl+F5 une fois.
+
+CONTROLE
+- Dans Freepool, choisir MSC et la date, puis Actualiser. Verifier les
+  categories a partir des codes ISO reels. Exemple :2x22G1 +2x45G1 =
+  4 conteneurs et6 EVP avec les facteurs initiaux du modele.
+- Exporter un NOUVEL Excel : les fichiers deja telecharges ne changent pas.
+- Dans Rapports, utiliser Apercu Excel pour verifier le rapport et son
+  filtre MSC, puis programmer un test une seule fois dans5 minutes vers
+  votre adresse. Verifier la piece jointe recue et l'historique.
+  Les anciennes pieces jointes et executions ne sont pas regenerees ni
+  renvoyees automatiquement par la mise a jour.
+- Les rapports programmes prennent le stock en fin de periode ; le mode
+  Freepool Present a un moment couvre une presence pendant la journee.
+  Comparer les memes dates et le meme mode pour comparer les quantites.
+
+REGLES
+Codes initialises :22G0,22G1,42G0,42G1,45G0,45G1,L2G1,L5G1,22R1,42R1,45R1.
+Reference dimensions/type :
+https://www.bic-code.org/wp-content/uploads/2018/01/SizeAndType-Table1-3.pdf
+Facteurs : modele Freepool deja utilise dans ce projet, date initiale
+19/10/2026. Les versions plus recentes et les regles anterieures deja
+parametrees restent conservees. En cas de code inconnu, le conteneur est
+compte mais son EVP reste a verifier et sa cellule Excel reste vide.
+
+Les acquis V3 sont inclus : restitution confirmee des le bon de decharge,
+stock et cloture automatiques, suppression de programmation avec historique,
+anciens bons sans reimpression, SMTP natif sans Nodemailer. La configuration
+du delai24h est conservee. Aucun nouvel envoi ni activation de brouillon
+n'est effectue par la mise a jour. Le serveur doit rester en marche.
+
+L'archive n'a pas ete deployee a distance. Compilation.NET et execution
+SQL21 reelles restent a valider au lancement sur208/209. Les tests locaux
+utilisent des donnees fictives et n'ont envoye aucun e-mail reel.

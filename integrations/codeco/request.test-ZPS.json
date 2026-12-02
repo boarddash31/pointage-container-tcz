@@ -1,0 +1,14 @@
+{
+  "requestType": "Automatique",
+  "clientId": "MSCMAR",
+  "messageType": "CODECO",
+  "dateRangeFrom": "2026-11-20",
+  "rangeFrom": "00:00:00",
+  "dateRangeTo": "2026-11-26",
+  "rangeTo": "00:00:00",
+  "voyageNumber": "",
+  "terminalId": "ZPS",
+  "requestGenerationDate": "AUTO",
+  "documentType": "",
+  "schema": ""
+}

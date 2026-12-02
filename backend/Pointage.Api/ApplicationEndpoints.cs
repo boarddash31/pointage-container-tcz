@@ -10,7 +10,7 @@ namespace Pointage.Api;
 public sealed record ForcedPickupInput(int ExpectedVersion,string Container,string Reason);
 public static class ApplicationEndpoints
 {
-    private static readonly string[] Reads=["clients","operators","container","profiles","audit","forced","visits","transactions","documents","document-context","hourly","dashboard","freepool","report-snapshot"];
+    private static readonly string[] Reads=["clients","operators","container","container-reference","profiles","audit","forced","visits","transactions","documents","document-context","hourly","dashboard","freepool","report-snapshot"];
     private static readonly Dictionary<string,string[]> Writes=new() {
         ["client"]=["code","name"], ["assignment"]=["client","armateur","from"], ["container"]=["number","iso","armateur"],
         ["profile"]=["id","expected_version","first_name","last_name","avatar_url"], ["reconcile"]=["id","external_reference"], ["document-action"]=["id","action"]

@@ -1,0 +1,9 @@
+/target/
+/config/local.properties
+/logs/
+/state/
+*.zip
+/runtime/navis-reference-batch.jar
+/runtime/config/local.properties
+/runtime/logs/
+/runtime/state/

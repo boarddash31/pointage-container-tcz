@@ -1,0 +1,51 @@
+ZENATA - REMARQUES OPS DU 24 NOVEMBRE2026
+Version zps-ops-20261124-v1
+
+CHANGEMENTS
+- Delai minimum24h suspendu temporairement dans SQL Server pour la
+  livraison. Stock, provenance, ISO, armateur, blocages, quantites,
+  controles des doubles et autorisations restent controles.
+- Le bouton d'ajout rapide de quantite disparait de la liste EDO/ERO.
+  Ouvrir Modifier pour changer la quantite totale de l'ordre.
+- Freepool regroupe le stock par armateur, avec filtre et recherche.
+  Chaque groupe affiche le nombre de conteneurs et les EVP par type.
+  Le classeur Excel inclut un onglet detaille par armateur. Un filtre
+  d'armateur s'applique a tous les onglets et au nom du fichier exporte.
+
+MISE A JOUR SUR208
+1. Fermer l'ancien lanceur avec Ctrl+C. Garder une sauvegarde du dossier.
+2. Copier le dossier fourni au MEME EMPLACEMENT que le runtime actuel,
+   en acceptant la mise a jour de ses fichiers. NE PAS VIDER LE DOSSIER.
+   Conserver .state, api\appsettings.Local.json et les dossiers node_modules
+   deja installes, notamment le connecteur SMTP. Les configurations privees
+   et le connecteur SMTP ne sont pas inclus. Conserver le meme compte Windows.
+3. Double-cliquer DEMARRER-ZENATA.cmd. Le lanceur detecte les nouveaux
+   fichiers et compile automatiquement l'API et les outils sur208.
+   Il applique ensuite les ajustements OPS dans une transaction SQL,
+   sans script manuel et sans effacer les comptes ou donnees existants.
+4. Attendre le demarrage, ouvrir http://172.17.18.208:9091/ puis Ctrl+F5
+   une fois pour charger cette version. Utiliser votre compte habituel.
+
+La compilation .NET et l'application SQL restent a effectuer sur208/209.
+Le SDK10 deja installe est utilise. Aucun nouveau composant n'est requis.
+Ne pas recreer l'Admin ni rejouer les scripts SQL15/16.
+L'application ne reprend aucune donnee de test Supabase.
+
+CARACTERE TEMPORAIRE DES24H
+La suspension est enregistree dans une table de politique interne SQL.
+La mise a jour ne s'applique qu'une fois par base. Si la regle24h est
+reactivee plus tard, les redemarrages du runtime conservent cette decision.
+Le fichier SQL\19_REACTIVER_DELAI_24H_DBEAVER.sql est fourni uniquement
+pour cette reactivation future, sur decision du metier. Ne pas le lancer
+pendant l'installation de la presente version.
+
+VERIFICATIONS METIER
+- Un conteneur restitue effectivement en stock peut etre livre avant24h,
+  sous reserve des controles habituels de stock/ISO/blocage/ordre.
+- Depuis la liste EDO/ERO, seul Modifier donne acces a la quantite.
+- Dans Freepool, choisir un armateur et verifier les totaux et l'Excel.
+
+Rapports SMTP et JMS gardent leur configuration. Le pilote Nodemailer
+reste a installer via le processus approuve s'il n'est pas encore present.
+Journaux : compilation-sql-....log et logs/backend-....log.
+En cas d'echec, conserver le journal et ne pas poursuivre le lancement.

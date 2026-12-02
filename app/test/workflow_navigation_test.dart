@@ -424,12 +424,12 @@ void main() {
     expect(find.widgetWithText(TextFormField, 'Plaque camion *'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'CIN chauffeur *'), findsOneWidget);
 
-    // Bottom action bar contains page label, Enregistrer button, direct Print button and F11 button
+    // The bottom bar records new transactions; historical direct-print shortcuts are unavailable.
     expect(find.text('ENTRÉE'), findsOneWidget);
     expect(find.byKey(const ValueKey('mobile-f11-submit-btn')), findsOneWidget);
-    expect(find.byKey(const ValueKey('mobile-f11-print-btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mobile-f11-print-btn')), findsNothing);
     expect(find.text('Enregistrer'), findsOneWidget);
-    expect(find.text('Print'), findsOneWidget);
+    expect(find.text('Print'), findsNothing);
     expect(find.text('F11'), findsOneWidget);
 
     // Tapping F11 calls onToggleFullScreen
@@ -458,7 +458,7 @@ void main() {
 
     expect(find.text('SORTIE'), findsOneWidget);
     expect(find.byKey(const ValueKey('mobile-f11-exit-submit-btn')), findsOneWidget);
-    expect(find.byKey(const ValueKey('mobile-f11-exit-print-btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mobile-f11-exit-print-btn')), findsNothing);
     expect(find.text('F11'), findsOneWidget);
     expect(find.text('4 lettres + 7 chiffres, avec chiffre de contrôle'), findsNothing);
 

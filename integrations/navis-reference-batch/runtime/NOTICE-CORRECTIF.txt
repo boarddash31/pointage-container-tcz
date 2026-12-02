@@ -1,0 +1,24 @@
+CORRECTIF NAVIS REFERENCE1.0.2 - 25/11/2026
+
+Le journal recent indique SQL_PUBLICATION_FAILED_51200, apres resolution
+initiale du refus de connexion18456. Le verrou etait demande avant qu'une
+lecture de table ne demarre la transaction implicite du pilote JDBC.
+
+1. Arreter le batch avec Ctrl+C s'il est en cours.
+2. Copier le CONTENU de ce dossier dans le dossier habituel contenant
+   CONFIGURER.cmd et navis-reference-batch.jar. Accepter les remplacements.
+   Conserver config\local.properties et le meme compte Windows.
+3. Relancer IMPORTER-UNE-FOIS.cmd. Votre configuration SQL deja validee reste
+   utilisee. Aucun changement de mot de passe ni script SQL supplementaire.
+
+Le correctif lit d'abord la version du schema dans la transaction JDBC,
+puis prend le verrou Transaction et verifie son resultat. Il n'ajoute pas
+de BEGIN TRANSACTION imbrique et conserve la publication atomique.
+Les echecs de verrou sont maintenant distingues : IMPORT_BUSY,
+REFERENCE_LOCK_CANCELED, REFERENCE_LOCK_DEADLOCK, REFERENCE_LOCK_FAILED_code.
+Les corrections de configuration1.0.1 et TESTER-SQL.cmd restent incluses.
+
+Validation :47 assertions locales passent, dont l'ordre lecture/verrou
+avec simulation JDBC du demarrage implicite et rollback sur echec ulterieur.
+Le JAR, ses routes API et son diagnostic SQL ont ete reverifies localement.
+La recette native SQL Server reste a confirmer sur208 avec votre compte.

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../data/pointage_repository.dart';
 import '../domain/container_number.dart';
+import '../domain/gate_role.dart';
 import 'pointage_screens.dart';
 import 'sql_dashboard.dart';
 
@@ -107,7 +108,7 @@ class _AdminScreenState extends State<AdminScreen> {
     final phone = TextEditingController();
     final password = TextEditingController();
     final avatar = TextEditingController();
-    String role = 'entree';
+    String role = 'gate';
 
     try {
       final res = await showDialog<Map<String, dynamic>>(
@@ -170,8 +171,7 @@ class _AdminScreenState extends State<AdminScreen> {
                       prefixIcon: Icon(Icons.shield_outlined, size: 20),
                     ),
                     items: const [
-                      DropdownMenuItem(value: 'entree', child: Text('AGENT ENTRÉE (Gate-In)')),
-                      DropdownMenuItem(value: 'sortie', child: Text('AGENT SORTIE (Gate-Out)')),
+                      DropdownMenuItem(value: 'gate', child: Text('AGENT GATE (Entrée et Sortie)')),
                       DropdownMenuItem(value: 'admin', child: Text('SUPERVISEUR TCZ (Admin)')),
                       DropdownMenuItem(value: 'engin', child: Text('AGENT ENGIN (Manutention)')),
                     ],
@@ -317,8 +317,8 @@ class _AdminScreenState extends State<AdminScreen> {
     
     final currentRoles = (profile['user_roles'] as List).map((x) => x['role'].toString()).toList();
     String selectedRole = currentRoles.contains('admin') ? 'admin'
-        : currentRoles.contains('sortie') ? 'sortie'
-        : currentRoles.contains('engin') ? 'engin' : 'entree';
+        : currentRoles.any(GateRole.isGate) ? 'gate'
+        : currentRoles.contains('engin') ? 'engin' : 'gate';
     bool isActive = profile['active'] != false;
     bool saving = false;
 
@@ -382,8 +382,7 @@ class _AdminScreenState extends State<AdminScreen> {
                     initialValue: selectedRole,
                     decoration: const InputDecoration(labelText: 'Poste & Habilitation *', border: OutlineInputBorder()),
                     items: const [
-                      DropdownMenuItem(value: 'entree', child: Text('Opérateur Entrée (Gate-In)')),
-                      DropdownMenuItem(value: 'sortie', child: Text('Opérateur Sortie (Gate-Out)')),
+                      DropdownMenuItem(value: 'gate', child: Text('Agent Gate (Entrée et Sortie)')),
                       DropdownMenuItem(value: 'engin', child: Text('Conducteur Engin (Parc)')),
                       DropdownMenuItem(value: 'admin', child: Text('SUPERVISEUR TCZ (Admin)')),
                     ],
@@ -1226,7 +1225,7 @@ class _AdminScreenState extends State<AdminScreen> {
                                     style: const TextStyle(fontSize: 10, color: Color(0xff475569)),
                                   ),
                                 ),
-                              for (final r in (p['user_roles'] as List))
+                              for (final r in GateRole.display((p['user_roles'] as List).map((r)=>r['role'] as String)).map((r)=>{'role':r}))
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                                   decoration: BoxDecoration(
@@ -1235,7 +1234,7 @@ class _AdminScreenState extends State<AdminScreen> {
                                     border: Border.all(color: const Color(0xffcbd5e1)),
                                   ),
                                   child: Text(
-                                    (r['role'] as String).toUpperCase(),
+                                    GateRole.label(r['role'] as String),
                                     style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xff334155)),
                                   ),
                                 ),
@@ -1274,9 +1273,8 @@ class _AdminScreenState extends State<AdminScreen> {
                             child: Column(
                               children: [
                                 for (final role in [
-                                  ('entree', 'Poste Entrée (Contrôle & saisie Gate-In)', Icons.login_rounded, const Color(0xff0284c7)),
+                                  ('gate', 'Agent Gate (Entrée et Sortie)', Icons.swap_horiz_rounded, const Color(0xff0284c7)),
                                   ('engin', 'Engin (Levage & manutention Yard)', Icons.handyman_rounded, const Color(0xffea580c)),
-                                  ('sortie', 'Poste Sortie (Contrôle Gate-Out & impression Bon)', Icons.logout_rounded, const Color(0xff16a34a)),
                                   ('viewer', 'Consultation (Lecture seule & rapports)', Icons.visibility_outlined, const Color(0xff64748b)),
                                   ('admin', 'Administration (Accès complet & rôles)', Icons.admin_panel_settings_outlined, const Color(0xff8b5cf6)),
                                 ])
@@ -1286,7 +1284,7 @@ class _AdminScreenState extends State<AdminScreen> {
                                     title: Text(role.$2, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                                     activeThumbColor: role.$4,
                                     activeTrackColor: role.$4.withValues(alpha: 0.35),
-                                    value: (p['user_roles'] as List).any((x) => x['role'] == role.$1),
+                                    value: (p['user_roles'] as List).any((x) => role.$1=='gate'?GateRole.isGate(x['role'] as String):x['role']==role.$1),
                                     onChanged: (v) => setRole(p['id'] as String, role.$1, v),
                                   ),
                               ],

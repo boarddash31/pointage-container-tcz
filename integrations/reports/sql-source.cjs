@@ -12,11 +12,13 @@ class SqlSource {
   if(token===undefined&&!this.configured)throw new ReportsError('report_source_not_configured',503);
   const url=new URL(route,this.base);url.search=new URLSearchParams(query).toString();
   let response;try{response=await this.fetcher(url,{headers:token?{authorization:'Bearer '+token}:{'X-Pointage-Integration-Key':this.key},redirect:'error',signal:AbortSignal.timeout(30000)});}catch{throw new ReportsError('data_source_unavailable',503);}
-  if(!response.ok)throw new ReportsError(response.status===401?'invalid_session':response.status===403?'admin_required':'data_source_unavailable',response.status===401?401:response.status===403?403:503);
+  if(!response.ok&&[401,403].includes(response.status))throw new ReportsError(response.status===401?'invalid_session':'admin_required',response.status);
   const reader=response.body?.getReader();let text;
   if(reader){const chunks=[];let size=0;try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>32*1024*1024){await reader.cancel();throw new ReportsError('data_limit',503);}chunks.push(Buffer.from(value));}text=Buffer.concat(chunks).toString('utf8');}finally{reader.releaseLock();}}
   else{text=await response.text();if(Buffer.byteLength(text)>32*1024*1024)throw new ReportsError('data_limit',503);}
-  try{return JSON.parse(text);}catch{throw new ReportsError('invalid_data_response',503);}
+  let data;try{data=JSON.parse(text);}catch{throw new ReportsError(response.ok?'invalid_data_response':'data_source_unavailable',503);}
+  if(!response.ok)throw new ReportsError(data?.error==='invalid_data_response'?'invalid_data_response':'data_source_unavailable',503);
+  return data;
  }
  async authorize(token){
   const user=await this.request('api/me',{token});
@@ -30,7 +32,7 @@ class SqlSource {
   const data=await this.request(token?'api/data/report-snapshot':'internal/source/report-snapshot',{token:token??undefined,query:{from:window.from,to:window.to}});
   if(!data||!['clients','documents','stock','isoRules','evpRules'].every(k=>Array.isArray(data[k])))throw new ReportsError('invalid_data_response',503);
   for(const document of data.documents){if(document.snapshot?.event?.booking&&!document.snapshot.event_booking)document.snapshot.event_booking=document.snapshot.event.booking;}
-  // One read-only SQL statement supplies a common view of the report data; business-client filters remain in reportData.
+  // The backend runs the read-only SQL procedure in a serializable transaction; client filters remain in reportData.
   return data;
  }
  async fetch(request){return this.request('internal/source/codeco',{query:{from:request.from.toISOString(),to:request.to.toISOString()}});}

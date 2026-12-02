@@ -64,8 +64,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
   Future<void> shareBytes(Json job) async => share(await api.download('preview', job));
   Future<void> smtp() async {
-    final result = await showDialog<Json>(context: context, builder: (_) => _SmtpDialog(value: Json.from(state!['smtp'] as Map)));
+    final result = await showDialog<Json>(context: context, builder: (_) => _SmtpDialog(value: Json.from(state!['smtp'] as Map), native: (state!['ready'] as Map)['smtp_transport'] == 'dotnet'));
     if (result != null && mounted) await action(() async { await api.json('PUT', 'smtp', result); }, success: 'Paramètres SMTP enregistrés.');
+  }
+  Future<void> testSmtp() async {
+    final recipient = await showDialog<String>(context: context, builder: (_) => const _TestSmtpDialog());
+    if (recipient == null || !mounted) return;
+    await action(() async {
+      final result = await api.json('POST', 'smtp/test', {'recipient': recipient}) as Map;
+      if (result['accepted'] != 1 || result['rejected'] != 0) throw StateError('Le relais n’a pas accepté le destinataire.');
+    }, success: 'E-mail de test accepté par le relais. Vérifiez sa réception et la pièce jointe Excel.');
+  }
+  Future<void> deleteJob(Json job) async {
+    final confirmed = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+      title: const Text('Supprimer ce rapport programmé ?'),
+      content: Text('« ${job['name']} » sera retiré de la liste et ses prochains envois seront annulés. '
+        'L’historique et les fichiers déjà générés seront conservés. Un envoi déjà engagé peut se terminer.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Annuler')),
+        FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Confirmer la suppression'))],
+    ));
+    if (confirmed != true || !mounted) return;
+    await action(() async { await api.json('DELETE', 'jobs/${job['id']}', {'version': job['version']}); }, success: 'Rapport programmé supprimé. Historique conservé.');
   }
   String date(dynamic value) => value == null ? '—' : value.toString().replaceFirst('T', ' ').replaceFirst('.000Z', ' UTC').replaceFirst('Z', ' UTC');
   static const statuses = {'queued': 'En attente', 'extracting': 'Extraction', 'sending': 'Envoi en cours', 'accepted': 'Accepté par le relais', 'partial': 'Acceptation partielle', 'failed': 'Échec confirmé', 'delivery_unknown': 'Envoi incertain : vérifier le relais', 'canceled': 'Annulé'};
@@ -81,14 +100,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
       Wrap(spacing: 16, runSpacing: 12, children: [
         FilledButton.icon(onPressed: busy ? null : () => editJob(), icon: const Icon(Icons.add), label: const Text('Nouveau rapport')),
         OutlinedButton.icon(onPressed: busy ? null : smtp, icon: const Icon(Icons.settings), label: const Text('Configuration e-mail')),
-        OutlinedButton(onPressed: busy || r['smtp'] != true || r['smtp_driver'] != true ? null : () => action(() async { await api.json('POST', 'smtp/verify'); }, success: 'Connexion SMTP vérifiée. Aucun e-mail envoyé.'), child: const Text('Vérifier le SMTP')),
+        if (r['smtp_transport'] != 'dotnet') OutlinedButton(onPressed: busy || r['smtp'] != true || r['smtp_driver'] != true ? null : () => action(() async { await api.json('POST', 'smtp/verify'); }, success: 'Connexion SMTP vérifiée. Aucun e-mail envoyé.'), child: const Text('Vérifier le SMTP')),
+        OutlinedButton.icon(onPressed: busy || r['smtp'] != true || r['smtp_driver'] != true ? null : testSmtp, icon: const Icon(Icons.mark_email_read_outlined), label: const Text('Envoyer un e-mail de test')),
         IconButton(onPressed: busy ? null : load, tooltip: 'Actualiser', icon: const Icon(Icons.refresh)),
       ]),
       if (busy) const LinearProgressIndicator(),
       if (!ready) Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Text([
         if (r['smtp'] != true) 'Renseigner le relais SMTP dans Configuration e-mail.',
         if (r['source'] != true) 'IT : configurer la clé de lecture serveur pour les exécutions en arrière-plan.',
-        if (r['smtp_driver'] != true) 'IT : installer le connecteur Nodemailer approuvé sur le serveur.',
+        if (r['smtp_driver'] != true) r['smtp_transport'] == 'dotnet' ? 'Le service e-mail est indisponible. Vérifier le démarrage du backend.' : 'Le connecteur e-mail est indisponible dans ce runtime.',
         'Les brouillons et les aperçus Excel restent disponibles.',
       ].join('\n'))),
       const SizedBox(height: 20),
@@ -100,6 +120,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         Text('Prochaine exécution : ${date(job['next_due'])}'),
         Text('Destinataires : ${(job['recipients'] as List).join(', ')}'),
         Text('Armateur destinataire : ${job['line_id'] == null || job['line_id'] == '' ? 'Tous (état consolidé)' : job['line_id']}'),
+        Text((job['line_id'] as String? ?? '').isNotEmpty || job['layout'] == 'shift_client' ? 'Modèle client Freepool : 20 / 40 pieds + RECAP' : 'État consolidé entrées / sorties / stock'),
         if (job['period'] == 'shift') Text('Shift : ${job['shift_start']} → ${job['shift_end']} (Maroc)'),
         Text((job['client_ids'] as List).isEmpty ? 'Tous les clients' : '${(job['client_ids'] as List).length} client(s) sélectionné(s)'),
         const SizedBox(height: 12),
@@ -110,6 +131,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             await api.json('PUT', 'jobs/${job['id']}', {'version': job['version'], 'job': {..._payload(job), 'enabled': job['enabled'] != true}});
           }), child: Text(job['enabled'] == true ? 'Mettre en pause' : 'Activer')),
           FilledButton(onPressed: busy || !ready ? null : () => action(() async { await api.json('POST', 'jobs/${job['id']}/run'); }, success: 'Envoi ajouté à la file d’attente.'), child: const Text('Envoyer maintenant')),
+          TextButton.icon(onPressed: busy ? null : () => deleteJob(job), icon: const Icon(Icons.delete_outline), label: const Text('Supprimer'), style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error)),
         ]),
       ])))),
       const SizedBox(height: 24),
@@ -118,11 +140,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
       const Text('« Accepté par le relais » ne confirme pas la réception en boîte e-mail. Un envoi incertain ou partiel doit être contrôlé avant toute nouvelle émission.'),
       if (runs.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('Aucune exécution.')),
       ...runs.map((run) => Card(child: ListTile(
-        title: Text('${run['name'] ?? 'Rapport'} · ${statuses[run['state']] ?? run['state']}'),
-        subtitle: Text('${date(run['scheduled_at'])}\n${run['summary'] == null ? '' : '${run['summary']['entries']} entrées · ${run['summary']['exits']} sorties · ${run['summary']['stock']} en stock\n'}${run['error_code'] ?? ''}'),
+        title: Text('${run['name'] ?? 'Rapport'} · ${statuses[run['state']] ?? run['state']}${run['job_deleted'] == true ? ' · Programmation supprimée' : ''}'),
+        subtitle: Text('${date(run['scheduled_at'])}\n${run['summary'] == null ? '' : '${run['summary']['entries']} entrées · ${run['summary']['exits']} sorties · ${run['summary']['stock']} en stock\n'}${ReportsApi.messages[run['error_code']] ?? run['error_code'] ?? ''}'),
         trailing: Wrap(children: [
           if (run['artifact'] == true) IconButton(tooltip: 'Télécharger Excel', onPressed: busy ? null : () => action(() async { await share(await api.download('runs/${run['id']}/download')); }), icon: const Icon(Icons.download)),
-          if (run['state'] == 'failed') IconButton(tooltip: 'Réessayer', onPressed: busy || !ready ? null : () => action(() async { await api.json('POST', 'runs/${run['id']}/retry'); }), icon: const Icon(Icons.replay)),
+          if (run['state'] == 'failed' && run['job_deleted'] != true) IconButton(tooltip: 'Réessayer', onPressed: busy || !ready ? null : () => action(() async { await api.json('POST', 'runs/${run['id']}/retry'); }), icon: const Icon(Icons.replay)),
         ]),
       ))),
     ]);
@@ -155,7 +177,8 @@ class _JobDialogState extends State<_JobDialog> {
   late final hours = TextEditingController(text: '${widget.job?['hours'] ?? 24}');
   late final shiftStart = TextEditingController(text: widget.job?['shift_start'] as String? ?? '');
   late final shiftEnd = TextEditingController(text: widget.job?['shift_end'] as String? ?? '');
-  late String line = widget.job?['line_id'] as String? ?? '', layout = widget.job?['layout'] as String? ?? (widget.job == null ? 'shift_client' : 'standard');
+  late String line = widget.job?['line_id'] as String? ?? '';
+  late String layout = line.isNotEmpty ? 'shift_client' : widget.job?['layout'] as String? ?? (widget.job == null ? 'shift_client' : 'standard');
   late String kind = schedule['kind'] as String, period = widget.job?['period'] as String? ?? 'previous_day';
   late bool enabled = widget.job?['enabled'] == true, allClients = (widget.job?['client_ids'] as List? ?? []).isEmpty;
   late final selected = Set<String>.from(widget.job?['client_ids'] as List? ?? []);
@@ -193,7 +216,7 @@ class _JobDialogState extends State<_JobDialog> {
     title: Text(widget.job == null ? 'Nouveau rapport' : 'Modifier le rapport'),
     content: SizedBox(width: 640, child: SingleChildScrollView(child: Form(key: form, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       field(name, 'Nom du rapport'), field(recipients, 'Destinataires e-mail', hint: 'adresse@exemple.ma ; autre@exemple.ma', required: false),
-      DropdownButtonFormField<String>(isExpanded: true, initialValue: layout, decoration: const InputDecoration(labelText: 'Présentation Excel', border: OutlineInputBorder()), items: const [DropdownMenuItem(value: 'shift_client', child: Text('Rapport client : stock par type + RECAP')), DropdownMenuItem(value: 'standard', child: Text('État consolidé entrées / sorties / stock'))], onChanged: (v) => setState(() => layout = v!)),
+      DropdownButtonFormField<String>(isExpanded: true, initialValue: layout, decoration: const InputDecoration(labelText: 'Présentation Excel', border: OutlineInputBorder()), items: const [DropdownMenuItem(value: 'shift_client', child: Text('Modèle client Freepool : 20 / 40 pieds + RECAP')), DropdownMenuItem(value: 'standard', child: Text('État consolidé entrées / sorties / stock'))], onChanged: (v) => setState(() => layout = v!)),
       const SizedBox(height: 20),
       DropdownButtonFormField<String>(isExpanded: true, initialValue: line, decoration: const InputDecoration(labelText: 'Armateur destinataire (MSC, CMA CGM…)', border: OutlineInputBorder()), items: [const DropdownMenuItem(value: '', child: Text('Choisir un armateur / tous pour le consolidé')), ...{for (final o in widget.operators) o['id'] as String: o['name'] as String, if (line.isNotEmpty && !widget.operators.any((o) => o['id'] == line)) line: line}.entries.map((e) => DropdownMenuItem(value: e.key, child: Text('${e.key} · ${e.value}')))], validator: (v) => layout == 'shift_client' && (v ?? '').isEmpty ? 'Choisir l’armateur de ce rapport dédié' : null, onChanged: (v) => setState(() => line = v!)),
       const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Text('Un rapport dédié contient uniquement les conteneurs de cet armateur. Créer un rapport séparé pour chaque liste de diffusion. Le filtre client métier ci-dessous reste indépendant.')),
@@ -229,8 +252,9 @@ class _JobDialogState extends State<_JobDialog> {
 }
 
 class _SmtpDialog extends StatefulWidget {
-  const _SmtpDialog({required this.value});
+  const _SmtpDialog({required this.value, required this.native});
   final Json value;
+  final bool native;
   @override
   State<_SmtpDialog> createState() => _SmtpDialogState();
 }
@@ -243,22 +267,51 @@ class _SmtpDialogState extends State<_SmtpDialog> {
   final password = TextEditingController();
   late String security = widget.value['security'] as String;
   bool clear = false;
+  void marsaRelay() => setState(() {
+    host.text = '172.17.18.43'; port.text = '25'; from.text = 'e-services@marsamaroc.co.ma';
+    username.clear(); password.clear(); clear = true; security = 'starttls';
+  });
   @override
   void dispose() { for (final c in [host, port, from, username, password]) { c.dispose(); } super.dispose(); }
   Widget field(TextEditingController c, String label, {bool secret = false, bool required = true}) => Padding(padding: const EdgeInsets.only(bottom: 20), child: TextFormField(controller: c, obscureText: secret, autocorrect: false, decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()), validator: (v) => required && (v ?? '').trim().isEmpty ? 'Champ requis' : null));
   @override
   Widget build(BuildContext context) => AlertDialog(title: const Text('Configuration e-mail'), content: SizedBox(width: 560, child: SingleChildScrollView(child: Form(key: form, child: Column(mainAxisSize: MainAxisSize.min, children: [
+    OutlinedButton.icon(onPressed: marsaRelay, icon: const Icon(Icons.settings_suggest_outlined), label: const Text('Utiliser le relais Marsa Maroc')),
+    const SizedBox(height: 20),
     field(host, 'Serveur / adresse du relais SMTP'), field(port, 'Port'), field(from, 'Adresse e-mail expéditrice'),
-    DropdownButtonFormField<String>(isExpanded: true, initialValue: security, decoration: const InputDecoration(labelText: 'Sécurité SMTP', border: OutlineInputBorder()), items: const [DropdownMenuItem(value: 'starttls', child: Text('STARTTLS (souvent port 587)')), DropdownMenuItem(value: 'tls', child: Text('TLS direct (souvent port 465)')), DropdownMenuItem(value: 'relay', child: Text('Relais interne sans authentification'))], onChanged: (v) => setState(() => security = v!)),
+    DropdownButtonFormField<String>(key: ValueKey(security), isExpanded: true, initialValue: security, decoration: const InputDecoration(labelText: 'Sécurité SMTP', border: OutlineInputBorder()), items: [const DropdownMenuItem(value: 'starttls', child: Text('STARTTLS (ports 25 ou 587)')), if (!widget.native || security == 'tls') const DropdownMenuItem(value: 'tls', child: Text('TLS direct (port 465)')), const DropdownMenuItem(value: 'relay', child: Text('Relais interne sans authentification'))], onChanged: (v) => setState(() => security = v!)),
+    if (widget.native && security == 'tls') const Text('Ce runtime utilise STARTTLS. Sélectionnez le relais Marsa Maroc pour le port 25.'),
     const SizedBox(height: 20),
     if (security != 'relay') ...[
       field(username, 'Identifiant SMTP (si demandé)', required: false),
       field(password, widget.value['has_password'] == true ? 'Nouveau mot de passe (vide = conserver)' : 'Mot de passe SMTP', secret: true, required: false),
       CheckboxListTile(value: clear, onChanged: (v) => setState(() => clear = v!), title: const Text('Supprimer le mot de passe enregistré')),
     ],
-    const Text('Le mot de passe enregistré n’est jamais renvoyé à l’écran. Enregistrer puis utiliser « Vérifier le SMTP » pour tester la connexion sans envoyer d’e-mail.'),
+    const Text('Sans authentification : laisser l’identifiant et le mot de passe vides. Le mot de passe enregistré n’est jamais renvoyé à l’écran. Enregistrer puis utiliser « Envoyer un e-mail de test » pour valider l’envoi avec une pièce jointe Excel.'),
   ])))), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annuler')), FilledButton(onPressed: () {
     if (!form.currentState!.validate()) return;
     Navigator.pop(context, {'version': widget.value['version'], 'host': host.text.trim(), 'port': int.tryParse(port.text) ?? 0, 'from': from.text.trim(), 'security': security, 'username': security == 'relay' ? '' : username.text.trim(), 'password': security == 'relay' ? '' : password.text, 'clear_password': clear});
   }, child: const Text('Enregistrer'))]);
+}
+
+class _TestSmtpDialog extends StatefulWidget {
+  const _TestSmtpDialog();
+  @override State<_TestSmtpDialog> createState() => _TestSmtpDialogState();
+}
+class _TestSmtpDialogState extends State<_TestSmtpDialog> {
+  final form = GlobalKey<FormState>();
+  final recipient = TextEditingController();
+  @override void dispose() { recipient.dispose(); super.dispose(); }
+  @override Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Envoyer un e-mail de test'),
+    content: SizedBox(width: 500, child: Form(key: form, child: Column(mainAxisSize: MainAxisSize.min, children: [
+      const Text('Un e-mail avec un classeur Excel de test sera envoyé à cette adresse. Aucune donnée métier ne sera jointe.'),
+      const SizedBox(height: 20),
+      TextFormField(controller: recipient, keyboardType: TextInputType.emailAddress, autocorrect: false,
+        decoration: const InputDecoration(labelText: 'Adresse destinataire du test', border: OutlineInputBorder()),
+        validator: (value) => RegExp(r'^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$').hasMatch((value ?? '').trim()) ? null : 'Adresse e-mail invalide'),
+    ]))),
+    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annuler')),
+      FilledButton(onPressed: () { if (form.currentState!.validate()) Navigator.pop(context, recipient.text.trim()); }, child: const Text('Envoyer le test'))],
+  );
 }

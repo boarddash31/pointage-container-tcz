@@ -25,6 +25,21 @@ public sealed class NodeRuntimeService(IConfiguration config,IHostApplicationLif
             info.Environment["HOST"]="172.17.18.208";info.Environment["PORT"]="9091";
             node=Process.Start(info)??throw new InvalidOperationException("Unable to launch web runtime.");
             logger.LogInformation("SQL web runtime started on port9091. Backend logs are written by the .NET host.");
+            // Read-only check through the same SQL JSON reader as scheduled reports; never sends mail.
+            var reportStage="sql_json_read";
+            try{
+                if(!Guid.TryParse(config["Integrations:ActorId"],out var reportActor))throw new InvalidDataException("Report actor missing.");
+                var until=DateTimeOffset.UtcNow;
+                var snapshot=await db.Json("api.app_read",reportActor,stoppingToken,
+                    PointageDb.Text("@Operation","report-snapshot",40),
+                    new Microsoft.Data.SqlClient.SqlParameter("@From",System.Data.SqlDbType.DateTimeOffset){Value=until.AddDays(-1)},
+                    new Microsoft.Data.SqlClient.SqlParameter("@To",System.Data.SqlDbType.DateTimeOffset){Value=until});
+                reportStage="snapshot_shape";
+                ReportSnapshotContract.Validate(snapshot);
+                logger.LogInformation("REPORT_SOURCE_CHECK: OK ({Contract}); complete JSON and five report arrays verified. Read only; no mail sent.",SqlJsonResult.Contract);
+            }catch(Exception error)when(!stoppingToken.IsCancellationRequested){
+                logger.LogWarning("REPORT_SOURCE_CHECK: FAILED ({ErrorType}, {Stage}, {Diagnostic}); inspect SQL/backend report contract. Web runtime remains available; no mail sent by this check.",error.GetType().Name,reportStage,ReportSnapshotContract.Diagnostic(error));
+            }
             await node.WaitForExitAsync(stoppingToken);
             if(!stoppingToken.IsCancellationRequested){logger.LogError("Web runtime stopped with code {ExitCode}.",node.ExitCode);Environment.ExitCode=1;lifetime.StopApplication();}
         }catch(OperationCanceledException)when(stoppingToken.IsCancellationRequested){ }

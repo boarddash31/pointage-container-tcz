@@ -1,0 +1,59 @@
+ZENATA - VERSION OPS ET SMTP DU 24 NOVEMBRE 2026
+Version zps-ops-smtp-20261124-v2
+
+Ce dossier contient l'application complete et les trois changements OPS :
+- suspension temporaire du delai de livraison de 24 heures ;
+- quantites EDO/ERO modifiables depuis Modifier uniquement ;
+- Freepool par armateur, filtre et export Excel correspondants.
+
+Il contient aussi l'envoi SMTP via le composant standard du backend .NET,
+deja present sur 208. Aucun serveur de messagerie, Nodemailer ou commande
+npm a installer pour ce runtime SQL. Le relais existant est utilise.
+
+MISE A JOUR SUR 208
+1. Fermer l'ancien lanceur avec Ctrl+C et sauvegarder le dossier actuel.
+2. Copier le CONTENU du dossier fourni au MEME EMPLACEMENT que le runtime
+   actuel en acceptant la mise a jour des fichiers. NE PAS VIDER LE DOSSIER.
+   Conserver .state, api\appsettings.Local.json, les dossiers node_modules
+   existants et le meme compte Windows. Aucune configuration privee ni
+   donnee de production n'est livree dans cette archive.
+3. Double-cliquer DEMARRER-ZENATA.cmd. La compilation .NET est automatique
+   sur 208 avec le SDK deja installe, suivie des controles locaux et de la
+   mise a jour SQL OPS si elle n'est pas encore presente. Ne pas rejouer
+   SQL15/16, recreer l'Admin ou importer les tests Supabase.
+4. Ouvrir http://172.17.18.208:9091/ et faire Ctrl+F5 une fois.
+
+TEST E-MAIL DEPUIS L'APPLICATION
+1. Ouvrir Rapports > Configuration e-mail.
+2. Cliquer Utiliser le relais Marsa Maroc, puis Enregistrer :
+   - serveur : 172.17.18.43
+   - port : 25
+   - expediteur : e-services@marsamaroc.co.ma
+   - securite : STARTTLS
+   - identifiant et mot de passe : vides (sans authentification).
+   Le preset efface un ancien mot de passe SMTP uniquement a l'enregistrement.
+   Les reglages existants ne sont pas remplaces sans cette action.
+3. Cliquer Envoyer un e-mail de test, saisir votre adresse destinataire,
+   puis Envoyer le test. Un classeur Excel sans donnees metier est joint.
+4. Verifier la reception du message et l'ouverture du fichier Excel.
+   L'application confirme l'acceptation par le relais ; la reception doit
+   etre constatee en boite e-mail. Un seul test est autorise par minute.
+
+PROGRAMMATION
+Utiliser ensuite Envoyer maintenant sur le rapport metier voulu pour
+verifier ses donnees et son filtre armateur. Choisir les destinataires,
+les clients, l'armateur et les horaires/shift via Modifier, puis Activer.
+Les programmations existantes restent inchangees. Aucun brouillon n'est
+active automatiquement. Le serveur et son lanceur doivent rester en marche.
+L'historique distingue acceptation, acceptation partielle, echec confirme
+et envoi incertain. Un envoi incertain n'est jamais renvoye automatiquement.
+
+STARTTLS reste actif et le certificat du relais est verifie par Windows.
+Le composant natif prend en charge STARTTLS et le relais sans TLS deja
+proposes dans l'application ; il ne prend pas en charge le TLS direct465.
+La configuration fournie utilise STARTTLS25, sans authentification.
+
+La compilation et l'essai SMTP reels restent a faire sur 208. Aucun appel
+au relais, envoi d'e-mail ou changement a distance n'a ete fait ici.
+La suspension24h reste reversible par SQL\19_REACTIVER_DELAI_24H_DBEAVER.sql,
+uniquement sur decision metier. Ne pas executer ce fichier a l'installation.

@@ -1,5 +1,39 @@
 # CODECO MSC / webMethods — préparation locale
 
+## Dossier JMS SQL Server pour 208 — 26/11/2026
+
+Le raccordement courant utilise l'API CODECO SQL Server déjà testée sur
+`http://127.0.0.1:8794`, avec `terminalId=ZPS` et port `ZDP`. Les sections
+PostgreSQL plus bas décrivent la préparation historique ; ne pas exécuter leur
+script SQL pour le déploiement SQL Server actuel.
+
+Connexion confirmée : `nsp://172.17.18.122:9000`, contexte
+`com.pcbsys.nirvana.nSpace.NirvanaContextFactory`, ConnectionFactory JNDI
+`local_um`. Les trois JAR fournis localement sont `javax.jms-api-2.0.1.jar`,
+`nClient-1.0.jar` et `nJMS-1.0.jar`. Les deux clients Software AG portent la
+version interne `9.12.0.0.85634`. La compatibilité native serveur/JDK reste à
+valider sur 208 ; les noms de fichier ne suffisent pas à la garantir.
+
+Les sources `java/GatewayLauncher.java`, `java/JmsConnectionCheck.java` et les
+lanceurs dans `windows/` préparent un dossier indépendant, sans compilation sur
+208. Voir [les étapes du dossier JMS](windows/LIRE-MOI.txt). Java17+ complet est
+requis. Le test de connexion cherche la factory et les topics, authentifie le
+compte et vérifie une session transactionnelle ; il n'abonne aucun consommateur
+et ne publie aucun message. Son délai maximal est de60 secondes.
+
+Le lancement de la passerelle est distinct : souscription durable et réponses
+persistantes dans une même session transactionnelle. Les noms proposés,
+`ZENATA_ZPS_CODECO_208` / `ZENATA_ZPS_CODECO_MSC`, sont dédiés à Zenata et doivent
+être réservés avec EDI. Les secrets sont demandés en console masquée à chaque
+lancement, transmis uniquement à l'environnement du processus enfant, jamais
+dans les propriétés, arguments ou journaux applicatifs. Ce lot prépare un
+test interactif ; il n'installe pas de service Windows ni de reprise automatique.
+
+La compilation cible Java17 et les contrôles XML/configuration sont exécutés
+localement avec les JAR fournis. Aucun appel au broker, consommation ou envoi
+JMS n'est effectué par ces contrôles. Le test HTTP réussi ne confirme pas
+l'acheminement MSC : ce dernier doit être vérifié avec webMethods.
+
 Le connecteur répond aux requêtes **JMS asynchrones** de webMethods. Il produit le XML canonique fourni ; **webMethods assure ensuite la conversion CODECO et l’envoi à MSC**. La préparation reste sur la branche locale de migration, sans publication sur le dépôt public.
 
 ## Règles confirmées le 12/11/2026
@@ -13,7 +47,7 @@ Le connecteur répond aux requêtes **JMS asynchrones** de webMethods. Il produi
 | Booking MSC | référence EDO/ERO archivée sur le mouvement |
 | Code de port | `ZDP`, conservé exactement comme demandé ; distinct du terminalId |
 | Poids brut, tare, VGM | champs vides tant que les valeurs ne sont pas disponibles |
-| Terminal | `terminalId` encore à attribuer ; aucun remplacement automatique par TC3 ou ZDP |
+| Terminal | `terminalId=ZPS`, confirmé par l'utilisateur le25/11/2026 ; distinct du code de port ZDP |
 
 Les statuts Gate In / EXPORT et Gate Out / IMPORT suivent les deux exemples fournis. Le code reprend leurs noms exacts : `TRANSPORT_ EQUIPEMENT_GATE_IN_REPORT`, `TRANSPORT_ EQUIPEMENT_GATE_OUT_REPORT`, `carrierlName`, les groupes Parties et le bloc transport extérieur vide. Les paramètres de MessageGeneration restent identiques à la requête, avec les deux URI schema/documentType imposées.
 
@@ -38,7 +72,7 @@ La passerelle Java utilise les bibliothèques JMS officielles Universal Messagin
 - Tests Node exécutés : critères, horaires/DST, sélection MSC, deux conteneurs, mouvements réels, bornes, doublons, booking explicite, ZDP, poids en attente, rejeu, cache persistant et authentification HTTP.
 - Le script SQL PostgreSQL a été exécuté dans **PGlite en mémoire avec des données fictives**, y compris les refus de lecture directe et le retrait du CIN/nom d’agent dans la projection.
 - Deux XML synthétiques de 4 puis 3 mouvements ont été comparés aux deux XML reçus avec le parseur XML natif d’Edge : structure et constantes identiques. Ce contrôle ne remplace pas une validation par le XSD webMethods.
-- La passerelle Java et ses tests XML sont préparés mais **non compilés/exécutés ici** : JDK et JAR Universal Messaging non disponibles. Aucun appel au broker de production, aucune publication JMS, aucun changement de schéma Supabase effectué.
+- Mise à jour du26/11/2026 : passerelle compilée en bytecode Java17 avec les trois JAR fournis ; contrôles XML, configuration et connexion simulée réussis. Aucun appel au broker ni publication JMS par ces contrôles. Le test natif sur208 et la réception MSC restent à valider.
 
 ## Préparation IT
 

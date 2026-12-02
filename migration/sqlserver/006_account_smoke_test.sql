@@ -30,7 +30,8 @@ GO
 -- First Admin, historical identity mapping and password change revoke every session.
 BEGIN TRY
   BEGIN TRANSACTION;
-  DECLARE @response table(payload nvarchar(max)),@admin uniqueidentifier,@existing uniqueidentifier=NEWID(),
+  DECLARE @response table(payload nvarchar(max));
+  DECLARE @admin uniqueidentifier,@existing uniqueidentifier=NEWID(),
     @hash nvarchar(512)=REPLICATE(N'x',40),@nextHash nvarchar(512)=REPLICATE(N'y',40),
     @token varbinary(32)=HASHBYTES('SHA2_256',N'synthetic-session-1'),@token2 varbinary(32)=HASHBYTES('SHA2_256',N'synthetic-session-2');
   DECLARE @ids table(id uniqueidentifier);

@@ -41,7 +41,7 @@ internal static class Setup
         finally{Console.CancelKeyPress-=cancel;}
     }
     public static async Task<int> Run(string[] args){
-        if(!OperatingSystem.IsWindows()||Console.IsInputRedirected||args.Length!=2||args[0] is not ("--prepare" or "--initialize-catalog" or "--ensure-admin" or "--preflight" or "--preflight-existing-login" or "--preflight-existing-login-unverified" or "--configure" or "--bootstrap-admin" or "--export" or "--import" or "--start-codeco"))throw new ArgumentException("Interactive Windows setup and runtime directory required.");
+        if(!OperatingSystem.IsWindows()||Console.IsInputRedirected||args.Length!=2||args[0] is not ("--prepare" or "--apply-report-receipts-patch" or "--apply-ops-patch" or "--initialize-catalog" or "--ensure-admin" or "--preflight" or "--preflight-existing-login" or "--preflight-existing-login-unverified" or "--configure" or "--bootstrap-admin" or "--export" or "--import" or "--start-codeco"))throw new ArgumentException("Interactive Windows setup and runtime directory required.");
         var root=Path.GetFullPath(args[1]);
         if(!File.Exists(Path.Combine(root,"node.exe"))||!Directory.Exists(Path.Combine(root,"web")))throw new DirectoryNotFoundException("Extract the entire runtime package.");
         if(args[0]=="--prepare"){
@@ -56,8 +56,10 @@ internal static class Setup
                 var result=await Run(["--initialize-catalog",root]);if(result!=0)return result;
                 await File.WriteAllTextAsync(marker,digest);
             }
+            var patch=await Run(["--apply-ops-patch",root]);if(patch!=0)return patch;
             var admin=await Run(["--ensure-admin",root]);if(admin!=0)return admin;
-            return await Run(["--configure",root]);
+            var configured=await Run(["--configure",root]);if(configured!=0)return configured;
+            return await Run(["--apply-report-receipts-patch",root]);
         }
         if(args[0]=="--start-codeco"){
             var secret=DeploymentSecrets.Load(Path.Combine(root,".state/sqlserver/runtime.secret"));
@@ -83,8 +85,8 @@ internal static class Setup
         var file=Path.Combine(root,".state/sqlserver/runtime.secret");
         var previous=File.Exists(file)?DeploymentSecrets.Load(file):null;
         var saved=previous is null?null:new SqlConnectionStringBuilder(previous.ConnectionString);
-        var useSaved=args[0] is "--configure" or "--initialize-catalog" or "--ensure-admin";
-        var runtimeMode=args[0] is "--preflight" or "--preflight-existing-login" or "--preflight-existing-login-unverified" or "--configure" or "--initialize-catalog" or "--ensure-admin";
+        var useSaved=args[0] is "--configure" or "--initialize-catalog" or "--ensure-admin" or "--apply-ops-patch" or "--apply-report-receipts-patch";
+        var runtimeMode=args[0] is "--preflight" or "--preflight-existing-login" or "--preflight-existing-login-unverified" or "--configure" or "--initialize-catalog" or "--ensure-admin" or "--apply-ops-patch" or "--apply-report-receipts-patch";
         var existingLogin=(args[0] is "--preflight-existing-login" or "--preflight-existing-login-unverified")||(useSaved&&previous?.UseExistingSqlLogin==true);
         var allowUnverifiedCertificate=args[0]=="--preflight-existing-login-unverified"
             ||((useSaved||(args[0] is "--import" or "--bootstrap-admin"))&&previous?.AllowUnverifiedSqlCertificate==true);
@@ -108,11 +110,15 @@ internal static class Setup
         await using(var reader=await version.ExecuteReaderAsync()){
             if(!await reader.ReadAsync()||reader.GetString(0)!="toszps"||!string.Equals(reader.GetString(1),"PRD-DB-ZENATA",StringComparison.OrdinalIgnoreCase)||!string.Equals(reader.GetString(2),"MMSQL01",StringComparison.OrdinalIgnoreCase)||reader.GetInt32(3)!=6)throw new InvalidDataException("Expected production schema6.");
         }
-        if(args[0]=="--initialize-catalog"){
-            var script=await File.ReadAllTextAsync(Path.Combine(root,"SQL/17_INITIALISER_ARMATEURS_DBEAVER.sql"));
-            await using var initialize=new SqlCommand(script,connection){CommandTimeout=120};
-            await initialize.ExecuteNonQueryAsync();
-            Console.WriteLine("CATALOGUE ARMATEURS INITIALISE : codes manquants ajoutes, donnees existantes conservees.");return 0;
+        if(args[0] is "--initialize-catalog" or "--apply-ops-patch" or "--apply-report-receipts-patch"){
+            var names=args[0]=="--initialize-catalog"?new[]{"17_INITIALISER_ARMATEURS_DBEAVER.sql"}:args[0]=="--apply-ops-patch"?new[]{"18_AJUSTEMENTS_OPS_DBEAVER.sql"}:new[]{"20_RAPPORTS_RESTITUTION_AUTOMATIQUE.sql","21_INITIALISER_REGLES_FREEPOOL.sql","23_CORRIGER_SOURCE_RAPPORTS.sql","24_CONTROLER_RESTITUTION_NAVIS.sql","25_CONTROLER_ORDRES_ISO_ECHEANCE.sql","26_POLITIQUE_ORDRES_OPS.sql","27_AGENT_GATE_SAISIE_DIRECTE.sql"};
+            foreach(var name in names){
+                var script=await File.ReadAllTextAsync(Path.Combine(root,"SQL",name));
+                await using var initialize=new SqlCommand(script,connection){CommandTimeout=120};
+                if(args[0]=="--apply-report-receipts-patch")initialize.Parameters.Add(PointageDb.Uuid("@DeploymentActor",Guid.Parse(previous?.ActorId??throw new InvalidDataException("Configured Admin required."))));
+                await initialize.ExecuteNonQueryAsync();
+            }
+            Console.WriteLine(args[0]=="--initialize-catalog"?"CATALOGUE ARMATEURS INITIALISE : codes manquants ajoutes, donnees existantes conservees.":args[0]=="--apply-ops-patch"?"AJUSTEMENTS OPS VERIFIES : politique de delai enregistree dans SQL Server.":"RAPPORTS, RESTITUTION AUTOMATIQUE ET CONTROLE NAVIS VERIFIES : TC, armateur et longueur controles avant le stock et le bon de decharge.");return 0;
         }
         if(args[0] is "--bootstrap-admin" or "--ensure-admin"){
             await using(var accounts=new SqlCommand("SELECT COUNT(*) FROM internal.local_accounts",connection)){

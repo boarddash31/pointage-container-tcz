@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'dart:convert';
 import 'dart:math';
 import '../domain/transport_order.dart';
+import '../domain/order_iso.dart';
 import 'sqlserver_api.dart';
 import 'document_service.dart';
 part 'sql_pointage_repository.dart';
@@ -95,20 +96,29 @@ class PointageRepository {
     final rows=await client.rpc('transport_order_items_status');
     return [for(final row in rows as List) TransportOrderItem.fromJson(Map<String,dynamic>.from(row as Map))];
   }
+  Future<List<Map<String,dynamic>>> isoTypes() async => [for(final code in OrderIso.codes){
+    'iso_code':code,'length_feet':OrderIso.physicalLengths[code], 'report_size_feet':OrderIso.reportSizes[code],
+    'type_code':switch(code[2]){'G'=>'DV','R'=>'RE','U'=>'OT','P'=>'CF','K'=>'TK',_=>'DV'},'active':true}];
+  Future<Map<String,dynamic>> referenceCatalog() async => {'isos':await isoTypes(),'operators':[
+    for(final op in await operators()){'id':op.id,'name':op.name,'active':true}], 'can_create':false};
 
   Future<String> createTransportOrder({required String kind, required String direction,
-    required String reference, required String armateur, required List<Map<String,dynamic>> items}) async =>
+    required String reference, required String armateur, required List<Map<String,dynamic>> items,String? validUntil}) async =>
       await client.rpc('create_transport_order',params:{'p_kind':kind,'p_direction':direction,
         'p_reference':reference,'p_armateur':armateur,'p_items':items}) as String;
 
   Future<int> updateTransportOrder({required String orderId, required int expectedVersion,
-    required List<Map<String,dynamic>> items}) async =>
+    required List<Map<String,dynamic>> items,String? validUntil}) async =>
       (await client.rpc('update_transport_order',params:{'p_order':orderId,
         'p_expected_version':expectedVersion,'p_items':items}) as num).toInt();
 
   Future<int> increaseTransportOrderQuantity({required String itemId, required int quantity}) async =>
       (await client.rpc('increase_transport_order_quantity',params:{'p_item':itemId,
         'p_quantity':quantity}) as num).toInt();
+
+  Future<int> updateTransportOrderDeadline({required String orderId,
+    required int expectedVersion, required String validUntil}) async =>
+      throw UnsupportedError('La modification de date nécessite le backend SQL Server.');
 
   Future<List<DataTransaction>> transactions() async {
     final rows = await client.rpc('data_transactions');

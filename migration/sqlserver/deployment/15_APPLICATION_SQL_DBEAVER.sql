@@ -184,7 +184,7 @@ BEGIN
  END;
  IF @Operation=N''freepool'' BEGIN
   IF (SELECT COUNT_BIG(*) FROM dbo.container_stock_intervals WHERE arrived_at<@finish AND (departed_at IS NULL OR departed_at>=CASE WHEN @AnyTime=1 THEN @start ELSE @finish END) AND (@Id IS NULL OR client_id=@Id))>100000 THROW 51004, ''Report exceeds row limit.'', 1;
-  SELECT (SELECT s.container_number,s.client_id,s.armateur_id,s.iso_code,t.category,s.arrived_at,s.departed_at,s.position,r.factor evp
+  SELECT (SELECT s.container_number,s.client_id,s.armateur_id,s.iso_code,t.category,t.size_feet,s.arrived_at,s.departed_at,s.position,r.factor evp
    FROM dbo.container_stock_intervals s
    OUTER APPLY(SELECT TOP(1) category,size_feet FROM dbo.iso_report_types t WHERE t.iso_code=s.iso_code AND effective_from<=@Day ORDER BY effective_from DESC)t
    OUTER APPLY(SELECT TOP(1) factor FROM dbo.evp_rules r WHERE r.size_feet=t.size_feet AND effective_from<=@Day ORDER BY effective_from DESC)r

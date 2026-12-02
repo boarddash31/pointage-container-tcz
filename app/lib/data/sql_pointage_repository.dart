@@ -84,9 +84,8 @@ class SqlPointageRepository extends PointageRepository {
         for (final role in row['user_roles'] as List)
           (role as Map)['role'] as String,
       };
-      p['p_enabled'] == true
-          ? roles.add(p['p_role'] as String)
-          : roles.remove(p['p_role']);
+      final changed=p['p_role']=='gate'?['entree','sortie']:[p['p_role'] as String];
+      for(final role in changed){p['p_enabled']==true?roles.add(role):roles.remove(role);}
       await api.updateAccount(
         id: id,
         expectedVersion: row['version'] as int,
@@ -111,6 +110,10 @@ class SqlPointageRepository extends PointageRepository {
       role is Map ? role['role'] as String : role as String,
   ];
   @override
+  Future<Map<String,dynamic>> referenceCatalog() async => _map(await api.request('GET','api/reference/'));
+  @override
+  Future<List<Map<String,dynamic>>> isoTypes()async => _rows((await referenceCatalog())['isos']);
+  @override
   Future<List<OperatorRecord>> operators() async =>
       (await api.operators()).map(OperatorRecord.fromJson).toList();
   @override
@@ -122,10 +125,12 @@ class SqlPointageRepository extends PointageRepository {
     required String reference,
     required String armateur,
     required List<Map<String, dynamic>> items,
+    String? validUntil,
   }) async => (await api.createOrder(
     kind: kind,
     reference: reference,
     items: items.map(_line).toList(),
+    validUntil: validUntil,
   )).id;
   static SqlOrderLine _line(Map<String, dynamic> i) => SqlOrderLine(
     id: i['id'] as String?,
@@ -138,10 +143,12 @@ class SqlPointageRepository extends PointageRepository {
     required String orderId,
     required int expectedVersion,
     required List<Map<String, dynamic>> items,
+    String? validUntil,
   }) => api.updateOrder(
     id: orderId,
     expectedVersion: expectedVersion,
     items: items.map(_line).toList(),
+    validUntil: validUntil,
   );
   @override
   Future<int> increaseTransportOrderQuantity({
@@ -149,6 +156,10 @@ class SqlPointageRepository extends PointageRepository {
     required int quantity,
   }) async =>
       (await api.increaseQuantity(itemId: itemId, quantity: quantity)).quantity;
+  @override
+  Future<int> updateTransportOrderDeadline({required String orderId,
+    required int expectedVersion, required String validUntil}) =>
+      api.updateOrderDeadline(id:orderId,expectedVersion:expectedVersion,validUntil:validUntil);
   @override
   Future<List<DataTransaction>> transactions() async =>
       _rows(await read('transactions')).map(DataTransaction.fromJson).toList();

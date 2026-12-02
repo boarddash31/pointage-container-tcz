@@ -116,7 +116,7 @@ BEGIN
  END;
  IF @Operation=N'freepool' BEGIN
   IF (SELECT COUNT_BIG(*) FROM dbo.container_stock_intervals WHERE arrived_at<@finish AND (departed_at IS NULL OR departed_at>=CASE WHEN @AnyTime=1 THEN @start ELSE @finish END) AND (@Id IS NULL OR client_id=@Id))>100000 THROW 51004, 'Report exceeds row limit.', 1;
-  SELECT (SELECT s.container_number,s.client_id,s.armateur_id,s.iso_code,t.category,s.arrived_at,s.departed_at,s.position,r.factor evp
+  SELECT (SELECT s.container_number,s.client_id,s.armateur_id,s.iso_code,t.category,t.size_feet,s.arrived_at,s.departed_at,s.position,r.factor evp
    FROM dbo.container_stock_intervals s
    OUTER APPLY(SELECT TOP(1) category,size_feet FROM dbo.iso_report_types t WHERE t.iso_code=s.iso_code AND effective_from<=@Day ORDER BY effective_from DESC)t
    OUTER APPLY(SELECT TOP(1) factor FROM dbo.evp_rules r WHERE r.size_feet=t.size_feet AND effective_from<=@Day ORDER BY effective_from DESC)r
@@ -127,11 +127,19 @@ BEGIN
   IF @From IS NULL OR @To IS NULL OR @To<=@From OR @To>DATEADD(day,32,@From) THROW 51004, 'Invalid report window.', 1;
   IF (SELECT COUNT_BIG(*) FROM dbo.generated_documents WHERE kind IN(N'ENTREE',N'SORTIE') AND created_at>=@From AND created_at<@To)>100000
    OR (SELECT COUNT_BIG(*) FROM dbo.container_stock_intervals WHERE arrived_at<@To AND (departed_at IS NULL OR departed_at>=@To))>100000 THROW 51004, 'Report exceeds row limit.', 1;
-  SELECT (SELECT JSON_QUERY((SELECT id,name,active FROM dbo.clients ORDER BY id FOR JSON PATH)) clients,
-   JSON_QUERY((SELECT id,kind,created_at,JSON_QUERY(snapshot) snapshot FROM dbo.generated_documents WHERE kind IN(N'ENTREE',N'SORTIE') AND created_at>=@From AND created_at<@To ORDER BY id FOR JSON PATH)) documents,
-   JSON_QUERY((SELECT id,container_number,client_id,armateur_id,iso_code,arrived_at,departed_at,position FROM dbo.container_stock_intervals WHERE arrived_at<@To AND (departed_at IS NULL OR departed_at>=@To) ORDER BY id FOR JSON PATH)) stock,
-   JSON_QUERY((SELECT iso_code,effective_from,category,size_feet FROM dbo.iso_report_types ORDER BY iso_code,effective_from FOR JSON PATH)) isoRules,
-   JSON_QUERY((SELECT size_feet,effective_from,factor FROM dbo.evp_rules ORDER BY size_feet,effective_from FOR JSON PATH)) evpRules FOR JSON PATH,WITHOUT_ARRAY_WRAPPER);RETURN;
+  -- REPORT_SNAPSHOT_ARRAYS_V1: five explicit arrays, including empty business-client lists.
+  DECLARE @reportClients nvarchar(max)=(SELECT id,name,active FROM dbo.clients ORDER BY id FOR JSON PATH),
+   @reportDocuments nvarchar(max)=(SELECT id,kind,created_at,JSON_QUERY(snapshot) snapshot FROM dbo.generated_documents WHERE kind IN(N'ENTREE',N'SORTIE') AND created_at>=@From AND created_at<@To ORDER BY id FOR JSON PATH),
+   @reportStock nvarchar(max)=(SELECT id,container_number,client_id,armateur_id,iso_code,arrived_at,departed_at,position FROM dbo.container_stock_intervals WHERE arrived_at<@To AND (departed_at IS NULL OR departed_at>=@To) ORDER BY id FOR JSON PATH),
+   @reportIso nvarchar(max)=(SELECT iso_code,effective_from,category,size_feet FROM dbo.iso_report_types ORDER BY iso_code,effective_from FOR JSON PATH),
+   @reportEvp nvarchar(max)=(SELECT size_feet,effective_from,factor FROM dbo.evp_rules ORDER BY size_feet,effective_from FOR JSON PATH);
+  SET @reportClients=COALESCE(@reportClients,N'[]');SET @reportDocuments=COALESCE(@reportDocuments,N'[]');
+  SET @reportStock=COALESCE(@reportStock,N'[]');SET @reportIso=COALESCE(@reportIso,N'[]');SET @reportEvp=COALESCE(@reportEvp,N'[]');
+  IF ISJSON(@reportClients,ARRAY)<>1 OR ISJSON(@reportDocuments,ARRAY)<>1 OR ISJSON(@reportStock,ARRAY)<>1
+   OR ISJSON(@reportIso,ARRAY)<>1 OR ISJSON(@reportEvp,ARRAY)<>1 THROW 51004, 'Invalid report array.', 1;
+  -- Only SQL-generated JSON arrays are concatenated; no business value is interpolated manually.
+  DECLARE @reportPayload nvarchar(max)=N'{"clients":'+@reportClients+N',"documents":'+@reportDocuments+N',"stock":'+@reportStock+N',"isoRules":'+@reportIso+N',"evpRules":'+@reportEvp+N'}';
+  SELECT @reportPayload;RETURN;
  END;
  IF @Operation=N'codeco' BEGIN
   IF @From IS NULL OR @To IS NULL OR @To<=@From OR @To>DATEADD(day,31,@From) THROW 51004, 'Invalid CODECO window.', 1;

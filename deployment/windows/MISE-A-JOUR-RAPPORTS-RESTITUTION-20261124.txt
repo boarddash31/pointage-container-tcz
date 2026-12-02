@@ -1,0 +1,74 @@
+ZENATA - RAPPORTS, BONS ET RESTITUTION AUTOMATIQUE
+Version zps-rapports-restitution-20261124-v3 - 24 novembre 2026
+
+CHANGEMENTS
+- Une entree ERO validee avec son bon de decharge confirme directement la
+  restitution, met le ou les conteneurs en stock et cloture la visite.
+  Aucune confirmation supplementaire n'est demandee dans Sortie.
+  Les livraisons EDO conservent leurs controles de prise et de sortie.
+- Freepool prend en compte ce stock immediatement, par armateur.
+- Lecture complete et controle du JSON SQL des rapports volumineux ;
+  synchronisation automatique de la procedure de lecture avec le backend.
+- Supprimer un rapport programme demande confirmation, arrete ses prochains
+  envois et conserve l'historique et les Excel deja generes. Un envoi dont
+  la transmission a deja commence peut se terminer. Les anciennes
+  executions d'une programmation supprimee ne peuvent plus etre relancees.
+- Les champs de recherche EDO et ERO sont vides au depart, avec la loupe.
+- Bons devient un historique consultable sans apercu, telechargement,
+  partage ou reimpression des anciens PDF. Les raccourcis de reimpression
+  par plaque sont retires. L'impression lors de la nouvelle transaction
+  reste disponible.
+- Les reglages SMTP Marsa Maroc, l'envoi de test Excel, la suspension24h
+  et la modification des quantites uniquement via Modifier sont inclus.
+
+MISE A JOUR SUR208
+1. Arreter l'application dans sa fenetre de lancement avec Ctrl+C.
+2. Faire une copie de sauvegarde du dossier actuel et sauvegarder toszps.
+3. Copier le CONTENU du dossier ZENATA-RUNTIME-AUTONOME fourni dans votre
+   dossier habituel, en acceptant les remplacements, SANS VIDER ce dossier.
+   Conserver .state, api\appsettings.Local.json, node_modules et le meme
+   compte Windows. La configuration SMTP et les programmations sont
+   conservees dans .state ; aucune configuration privee n'est dans l'archive.
+4. Double-cliquer DEMARRER-ZENATA.cmd. La compilation et les controles .NET
+   sont automatiques avec le SDK deja installe sur208, puis les mises a
+   jour SQL18/20 sont appliquees dans des transactions protegees.
+5. Ouvrir http://172.17.18.208:9091/ puis faire Ctrl+F5 une fois.
+   Utiliser le compte habituel. Ne pas rejouer SQL15/16, recreer l'Admin
+   ou importer les anciennes donnees Supabase.
+
+REPRISE DES RESTITUTIONS DEJA SAISIES
+La premiere application de SQL20 reprend aussi les visites ERO encore
+ouvertes qui ont deja un bon ENTREE, un ordre controle et aucune
+annulation ou depose enregistree. Les controles de l'ordre, de l'ISO,
+des doublons et du stock sont appliques. Leur stock conserve la date de
+l'entree initiale. La cloture et la reprise sont tracees au nom de
+l'administrateur applicatif de deploiement. Aucun passage physique de
+barriere n'est invente. Les visites deja traitees et les livraisons EDO
+ne sont pas reprises. La mise a jour ne s'applique qu'une fois par base.
+Une incoherence provoque le rollback de SQL20 ; conserver alors le journal.
+
+VERIFICATIONS APRES DEMARRAGE
+- Dans Data > Freepool, choisir MSC et la date du jour, puis Actualiser.
+  Les restitutions reprises doivent apparaitre. Data compte les visites
+  en cours ; ce compteur ne remplace pas le nombre de conteneurs en stock.
+- Faire une nouvelle restitution avec un ERO et un numero valide : un
+  bon de decharge et le stock doivent etre crees sans autre confirmation.
+- Dans Rapports, essayer Apercu Excel sur le rapport MSC. Apres controle
+  du fichier, utiliser Reessayer sur l'ancien echec confirme ou attendre
+  l'heure programmee. Ne pas multiplier les envois de test.
+- Pour supprimer une programmation, cliquer Supprimer puis Confirmer la
+  suppression. La programmation disparait, ses anciennes executions et
+  leurs fichiers restent consultables.
+- Dans Bons, verifier que les anciens PDF n'ont plus de bouton d'action.
+
+SMTP
+Le relais172.17.18.43:25 est utilise via le composant SMTP standard .NET,
+sans installation de Nodemailer. STARTTLS actif, aucune authentification,
+expediteur e-services@marsamaroc.co.ma. Les reglages existants sont conserves.
+Le serveur et son lanceur doivent rester en marche pour les envois
+automatiques. Les horaires de programmation sont ceux du Maroc.
+
+Cette archive n'a pas ete deployee a distance. La compilation .NET, les
+transactions SQL et les essais metier reels restent a effectuer sur208/209.
+Les bons et donnees existants ne sont pas effaces. La suspension24h reste
+reversible par SQL19 sur decision metier ; ne pas lancer SQL19 a l'installation.

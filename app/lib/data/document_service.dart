@@ -56,11 +56,11 @@ class DocumentService {
         if(result?['print_status']=='already_requested'){
           warning='Impression déjà demandée au pont : vérifier la file imprimante.';
         }
-      }catch(e){warning='Archive réseau / impression à réessayer dans Bons : $e';}
+      }catch(e){warning='Archive réseau / impression indisponible : $e';}
     }
     if(!printed&&!bridgeAutoPrint){
       try{printed=await printPreferredLatest(visitId,kind);}
-      catch(e){warning='Impression locale à réessayer dans Bons : $e';}
+      catch(e){warning='Impression locale indisponible : $e';}
     }
     return DocumentOutcome(
       shareReady:shareReady,

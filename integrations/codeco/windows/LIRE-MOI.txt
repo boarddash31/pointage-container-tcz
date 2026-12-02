@@ -1,0 +1,80 @@
+ZENATA ZPS - PASSERELLE JMS CODECO - 26/11/2026
+
+Ce dossier est separe du runtime Zenata et du batch Navis.
+Il ne remplace aucun fichier de l'application. Aucun changement SQL.
+Conserver les JAR et les classes ensemble. Aucune compilation sur 208.
+Utiliser le Java17+ complet deja installe pour le batch Navis.
+La compatibilite de ces clients UM9.12 avec le serveur reste a confirmer par le test natif.
+
+1. Decompresser CODECO-JMS-ZPS dans un dossier de votre choix sur 208.
+   Par exemple C:\ZENATA\CODECO-JMS-ZPS. Une seule passerelle a la fois.
+
+2. Double-cliquer 1-CONFIGURER-JMS.cmd.
+   Entree conserve chaque valeur proposee :
+   Serveur : nsp://172.17.18.122:9000
+   ConnectionFactory : local_um
+   Utilisateur : Administrator
+   Client ID propose : ZENATA_ZPS_CODECO_208
+   Souscription proposee : ZENATA_ZPS_CODECO_MSC
+   Faire reserver ces deux noms pour Zenata avec l'equipe EDI.
+   Ne pas reutiliser DEFAULT_IS_JMS_CLIENT.
+   Les noms des deux topics reprennent le mail EDI. Adapter seulement si
+   leur alias JNDI est different sur ce serveur.
+   Ne saisir aucun mot de passe dans gateway.properties.
+
+3. Double-cliquer 2-TESTER-CONNEXION-JMS.cmd.
+   Saisir le mot de passe JMS dans la console (saisie masquee).
+   Attendu : CONNEXION JMS REUSSIE.
+   Controle : JNDI, factory, deux topics, authentification et session transactionnelle.
+   Ce test n'abonne aucun consommateur et ne publie aucun message.
+   Le client ID de test utilise le suffixe _CHECK, distinct de la passerelle.
+   Un succes ne prouve pas les droits de consommation/publication ni la reception MSC.
+   Journal dans logs\connexion-....log. Limite de connexion : 60 secondes.
+
+4. Pour le test EDI complet, laisser Zenata et son API CODECO HTTP ouverts :
+   http://127.0.0.1:8794/health/live doit repondre sur 208.
+   Utiliser le lanceur CODECO HTTP du runtime deja teste, avec le meme
+   jeton HTTP qui sera saisi dans la passerelle.
+   Ne changer ni la base ni les certificats ni le pare-feu de l'application.
+
+5. Double-cliquer 3-DEMARRER-PASSERELLE-JMS.cmd.
+   Saisir LANCER, le mot de passe JMS puis le jeton HTTP CODECO (minimum32 caracteres).
+   Les secrets ne sont pas enregistres ; ils sont demandes a chaque lancement.
+   Attendu : CODECO gateway ready; durable subscription active.
+   Une souscription durable est alors creee/reutilisee sur le topic de requete.
+   Laisser cette console ouverte. Ctrl+C arrete cette passerelle uniquement.
+   Journal dans logs\passerelle-....log (horodatage des noms en UTC).
+
+6. Demander a l'equipe EDI de publier une requete OutgoingMessageRequest :
+   clientId=MSCMAR, messageType=CODECO, terminalId=ZPS,
+   fenetre contenant une vraie entree/restitution ou livraison MSC.
+   Un import de reference N4 seul ne constitue pas un mouvement CODECO.
+   Confirmer les fuseaux de la requete et du mouvement avec l'equipe EDI :
+   Africa/Casablanca etait le parametrage du test HTTP local, pas une convention EDI confirmee.
+   Reponse publiee sur :
+   logistic/containerDepartureConfirmationMessage/xmlContainerDepartureConfirmationMessageTopic
+   Attendu : CODECO response committed to broker...
+   Cela confirme le commit JMS. webMethods doit ensuite confirmer la
+   conformite XML, la conversion CODECO et l'acheminement a MSC.
+
+ERREURS : transmettre la phase et la classe d'erreur, jamais les secrets.
+JNDI_CONTEXT : acces au serveur/JAR/version/authentification JNDI.
+CONNECTION_FACTORY_LOOKUP : verifier local_um sur ce serveur JNDI.
+REQUEST_TOPIC_LOOKUP / RESPONSE_TOPIC_LOOKUP / TOPIC_LOOKUP : verifier alias des topics.
+JMS_AUTHENTICATION : compte et droits JMS.
+JMS_CLIENT_ID : nom deja utilise ou non autorise.
+TRANSACTED_SESSION : factory incompatible avec la session demandee.
+DURABLE_SUBSCRIPTION : nom de souscription et droit de lecture.
+RESPONSE_PRODUCER / JMS_PUBLICATION : droit de publication.
+CODECO_HTTP : API locale non lancee, jeton different, periode sans mouvement
+  ou donnees incompletes. Le statut HTTP est affiche sans contenu sensible.
+  HTTP401 : jeton different ; HTTP422 : verifier periode et donnees du test ;
+  HTTP503 : verifier disponibilite du backend SQL de l'application.
+RESPONSE_XML : structure ou parametres XML incoherents avec la requete.
+JMS_COMMIT : resultat a verifier cote broker avant toute nouvelle emission.
+
+Sur echec, rollback et arret : pas de boucle automatique de renvoi.
+Un commit dont le resultat est incertain doit etre controle avec EDI avant reprise.
+La souscription durable subsiste apres l'arret ; ne pas changer son nom a chaque lancement.
+La planification en service Windows avec stockage protege des secrets est une etape ulterieure.
+Ne pas copier de mot de passe dans les CMD, arguments Java, logs ou messages.

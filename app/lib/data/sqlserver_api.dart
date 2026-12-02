@@ -7,9 +7,10 @@ import 'sql_session_storage.dart';
 /// Application adapter for the private SQL Server API.
 /// Sessions may be cached in the browser tab and are revalidated by SQL on reload.
 class SqlApiException implements Exception {
-  const SqlApiException(this.status, this.code, {this.outcomeUnknown = false});
+  const SqlApiException(this.status, this.code, {this.outcomeUnknown = false,this.detail});
   final int status;
   final String code;
+  final String? detail;
 
   /// A failed write may have committed. Refresh before a manual retry.
   final bool outcomeUnknown;
@@ -18,6 +19,41 @@ class SqlApiException implements Exception {
       ? 'Réponse non reçue. Actualisez les données avant de recommencer : l’opération peut avoir été enregistrée.'
       : switch (code) {
           'invalid_credentials' => 'Identifiant ou mot de passe incorrect.',
+          'navis_reference_unavailable' => 'Référentiel Navis indisponible. Restitution bloquée ; contacter le responsable.',
+          'navis_container_missing' => 'Le numéro de conteneur renseigné n’est pas reconnu dans le système (référentiel N4). Restitution bloquée.',
+          'navis_operator_unknown' => 'Armateur Navis non reconnu ou inactif. Restitution bloquée ; contacter le responsable.',
+          'navis_operator_mismatch' => 'Armateur du TC incompatible avec l’article ERO sélectionné.',
+          'navis_length_mismatch' => 'Longueur du TC incompatible avec l’article ERO sélectionné.',
+          'navis_iso_mismatch' => 'ISO N4 du conteneur différent de l’ISO de l’article ERO sélectionné.',
+          'order_multiple_operators' => 'Un seul armateur est autorisé pour tous les articles du même EDO ou ERO.',
+          'iso_not_allowed' => 'Le code ISO renseigné n’est pas reconnu dans le référentiel des types de conteneurs autorisés.',
+          'order_deadline_invalid' => 'Date limite requise. Pour un nouvel ordre, elle ne doit pas être déjà dépassée.',
+          'order_expired' => 'Ordre expiré : sa date limite est dépassée. Faites prolonger sa validité avant cette opération.',
+          'order_quantity_exhausted' => 'Le nombre de conteneurs autorisé dans le cadre du Booking est atteint.',
+          'booking_not_found' => 'Le Booking renseigné n’existe pas ou n’est pas reconnu dans le système.',
+          'order_inactive' => 'Le Booking concerné est annulé ou clôturé.',
+          'ero_expired' => 'La date limite de restitution est dépassée.',
+          'edo_expired' => 'La date limite d’enlèvement est dépassée.',
+          'order_deadline_before_creation' => 'La date limite renseignée est incohérente avec la date de création de l’ordre.',
+          'deadline_edit_disabled' => 'La modification manuelle des dates est désactivée pour ce profil. Contactez l’administrateur.',
+          'container_operation_active' => 'Ce conteneur fait déjà l’objet d’un ERO ou EDO actif pour une opération similaire.',
+          'container_already_departed' => 'Le conteneur a déjà fait l’objet d’un mouvement de sortie du terminal.',
+          'used_order_identity' => 'Cet ordre a déjà été utilisé pour une opération. Sa référence, son armateur et l’ISO des articles utilisés sont conservés ; la date et les quantités restent modifiables selon vos droits.',
+          'quantity_below_allocated' => 'La quantité totale ne peut pas être inférieure au nombre de conteneurs déjà réservés ou traités.',
+          'invalid_reference' => 'Référence invalide : vérifiez le code, le type, la longueur et l’armateur.',
+          'reference_exists' => 'Cette référence existe déjà. Utilisez la fiche existante ; aucun remplacement n’a été effectué.',
+          'order_item_unavailable' => 'Article indisponible : ordre ou article introuvable ou inactif.',
+          'container_already_received' => 'TC déjà en stock ou enregistré sur une visite active. Une seconde restitution est interdite.',
+          'delivery_on_hold' => detail??'Le conteneur fait l’objet d’un blocage opérationnel. Consultez le motif dans Blocages conteneurs.',
+          'container_not_in_stock' => 'Livraison impossible : ce TC est absent du stock disponible.',
+          'stock_iso_mismatch' => 'Le type ISO du conteneur n’est pas autorisé dans le cadre du Booking concerné. Vérifiez l’article EDO et le stock.',
+          'stock_operator_mismatch' => 'Livraison impossible : l’armateur du TC en stock ne correspond pas à l’EDO.',
+          'visit_closed' => 'Opération impossible : cette visite est déjà clôturée ou annulée.',
+          'twin_size_mismatch' => 'Deux conteneurs exigent deux articles de 20 pieds.',
+          'order_direction_mismatch' => 'Mauvais type d’ordre : utilisez un ERO pour la restitution et un EDO pour la livraison.',
+          'twin_order_mismatch' => 'Les deux articles doivent appartenir au même client métier et au même ordre client.',
+          'invalid_quantity' => 'Quantité invalide : indiquez un entier entre 1 et 1 000 000.',
+          'invalid_order' => 'Ordre invalide : vérifiez la référence, les articles et les quantités.',
           'authentication_required' => 'Veuillez vous reconnecter.',
           'password_change_required' =>
             'Veuillez changer votre mot de passe temporaire.',
@@ -27,7 +63,7 @@ class SqlApiException implements Exception {
           'duplicate_reference' =>
             'Cette référence existe déjà. Ouvrez l’ordre existant.',
           'invalid_operation' =>
-            'Opération refusée. Vérifiez le stock, le délai de 24 h, le code ISO et les quantités.',
+            'Opération refusée. Vérifiez le stock, les blocages, le code ISO et les quantités.',
           'database_unavailable' =>
             'Base de données indisponible. Réessayez plus tard.',
           _ => 'Opération impossible ($code).',
@@ -308,6 +344,7 @@ class SqlServerApi {
     }
     if (response.statusCode != expectedStatus) {
       var code = 'http_error';
+      String? detail;
       try {
         final data = jsonDecode(utf8.decode(response.bodyBytes));
         final value = data is Map ? data['error'] : null;
@@ -316,12 +353,14 @@ class SqlServerApi {
             RegExp(r'^[a-z_]+$').hasMatch(value)) {
           code = value;
         }
+        if(code=='delivery_on_hold'&&data is Map&&data['detail'] is String&&(data['detail'] as String).length<=2048)detail=data['detail'] as String;
       } on FormatException {
         /* Never expose a raw proxy/backend response. */
       }
       throw SqlApiException(
         response.statusCode,
         code,
+        detail:detail,
         outcomeUnknown:
             write &&
             (response.statusCode >= 500 ||
@@ -485,6 +524,7 @@ class SqlServerApi {
     required String kind,
     required String reference,
     required List<SqlOrderLine> items,
+    String? validUntil,
   }) async {
     final data = _object(
       await _send(
@@ -496,6 +536,7 @@ class SqlServerApi {
           'kind': kind,
           'reference': reference,
           'items': items.map((i) => i.toJson()).toList(),
+          'valid_until': validUntil,
         },
       ),
     );
@@ -506,6 +547,7 @@ class SqlServerApi {
     required String id,
     required int expectedVersion,
     required List<SqlOrderLine> items,
+    String? validUntil,
   }) async {
     final data = _object(
       await _send(
@@ -515,9 +557,17 @@ class SqlServerApi {
         body: {
           'expected_version': expectedVersion,
           'items': items.map((i) => i.toJson()).toList(),
+          'valid_until': validUntil,
         },
       ),
     );
+    return _version(data['version']);
+  }
+
+  Future<int> updateOrderDeadline({required String id,required int expectedVersion,
+    required String validUntil}) async {
+    final data=_object(await _send('PUT','api/orders/${_pathId(id)}/deadline',token:_credential(),
+      body:{'expected_version':expectedVersion,'valid_until':validUntil}));
     return _version(data['version']);
   }
 

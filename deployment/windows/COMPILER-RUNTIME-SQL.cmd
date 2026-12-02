@@ -9,39 +9,47 @@ if not exist "%~dp0backend\Pointage.Setup\Pointage.Setup.csproj" (
  exit /b 1
 )
 where dotnet.exe >nul 2>&1
-if errorlevel 1 (
+if not "%ERRORLEVEL%"=="0" (
  echo SDK .NET10 requis : utiliser le serveur208 deja equipe.
  pause
  exit /b 1
 )
 set "DOTNET_CLI_TELEMETRY_OPTOUT=1"
 set "DOTNET_NOLOGO=1"
+"%~dp0node.exe" "%~dp0verifier-compilation-autonome.cjs" --verify-sources
+if not "%ERRORLEVEL%"=="0" goto erreur_apres_pop
 echo Compilation du runtime SQL, des controles et des outils de transfert.
 echo Aucun appel a la base, import, creation de compte ou lancement d'API.
 echo Journal : "%ZENATA_SQL_BUILD_LOG%"
 pushd "%~dp0backend"
 dotnet --version > "%ZENATA_SQL_BUILD_LOG%" 2>&1
-if errorlevel 1 goto erreur
+if not "%ERRORLEVEL%"=="0" goto erreur
 echo [1/5] Compilation et controles locaux...
-dotnet build Pointage.Checks -c Release --nologo >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
-if errorlevel 1 goto erreur
+dotnet build Pointage.Checks -c Release --no-incremental --disable-build-servers --nologo >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
+if not "%ERRORLEVEL%"=="0" goto erreur
 dotnet run --project Pointage.Checks -c Release --no-build >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
-if errorlevel 1 goto erreur
+if not "%ERRORLEVEL%"=="0" goto erreur
 echo [2/5] Production de l'API executable...
-dotnet publish Pointage.Api -c Release -r win-x64 --self-contained false --nologo -o "%ZENATA_SQL_ROOT%api" >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
-if errorlevel 1 goto erreur
+dotnet build Pointage.Api -c Release -r win-x64 --no-self-contained --no-incremental --disable-build-servers --nologo >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
+if not "%ERRORLEVEL%"=="0" goto erreur
+dotnet publish Pointage.Api -c Release -r win-x64 --self-contained false --no-build --nologo -o "%ZENATA_SQL_ROOT%api" >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
+if not "%ERRORLEVEL%"=="0" goto erreur
 echo [3/5] Production de l'outil d'installation...
-dotnet publish Pointage.Setup -c Release -r win-x64 --self-contained false --nologo -o "%ZENATA_SQL_ROOT%tools\setup" >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
-if errorlevel 1 goto erreur
+dotnet build Pointage.Setup -c Release -r win-x64 --no-self-contained --no-incremental --disable-build-servers --nologo >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
+if not "%ERRORLEVEL%"=="0" goto erreur
+dotnet publish Pointage.Setup -c Release -r win-x64 --self-contained false --no-build --nologo -o "%ZENATA_SQL_ROOT%tools\setup" >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
+if not "%ERRORLEVEL%"=="0" goto erreur
 echo [4/5] Production de l'importeur et controle du transfert fictif...
-dotnet publish Pointage.Migration -c Release -r win-x64 --self-contained false --nologo -o "%ZENATA_SQL_ROOT%tools\migration" >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
-if errorlevel 1 goto erreur
+dotnet build Pointage.Migration -c Release -r win-x64 --no-self-contained --no-incremental --disable-build-servers --nologo >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
+if not "%ERRORLEVEL%"=="0" goto erreur
+dotnet publish Pointage.Migration -c Release -r win-x64 --self-contained false --no-build --nologo -o "%ZENATA_SQL_ROOT%tools\migration" >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
+if not "%ERRORLEVEL%"=="0" goto erreur
 dotnet "%ZENATA_SQL_ROOT%tools\migration\Pointage.Migration.dll" --snapshot "%ZENATA_SQL_ROOT%TESTS-FICTIFS\snapshot-v5" --check --manifest v5 >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
-if errorlevel 1 goto erreur
+if not "%ERRORLEVEL%"=="0" goto erreur
 popd
 echo [5/5] Controle des fichiers web et du runtime...
 "%ZENATA_SQL_ROOT%node.exe" "%ZENATA_SQL_ROOT%verifier-runtime-sql.cjs" >> "%ZENATA_SQL_BUILD_LOG%" 2>&1
-if errorlevel 1 goto erreur_apres_pop
+if not "%ERRORLEVEL%"=="0" goto erreur_apres_pop
 echo.
 echo RUNTIME SQL COMPILE ET PRET A CONFIGURER
 echo API : "%ZENATA_SQL_ROOT%api\Pointage.Api.dll"

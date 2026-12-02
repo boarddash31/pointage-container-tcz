@@ -15,6 +15,8 @@ TransportOrderItem article(
   int used = 1,
   int quantity = 1,
   int version = 3,
+  bool canEditDeadline = false,
+  String? validUntil,
 }) => TransportOrderItem(
   id: id,
   orderId: order,
@@ -30,6 +32,8 @@ TransportOrderItem article(
   remaining: quantity - used,
   active: true,
   everUsed: used,
+  canEditDeadline:canEditDeadline,
+  validUntil:validUntil,
 );
 
 class OrderFixture extends PointageRepository {
@@ -56,6 +60,7 @@ class OrderFixture extends PointageRepository {
   List<Map<String, dynamic>>? savedItems;
   String? savedKind, savedDirection, updatedOrder, increasedItem;
   int? expectedVersion, increment;
+  String? savedUntil;
   bool stale = false;
   @override
   Future<List<OperatorRecord>> operators() async => [
@@ -71,8 +76,10 @@ class OrderFixture extends PointageRepository {
     required String reference,
     required String armateur,
     required List<Map<String, dynamic>> items,
+    String? validUntil,
   }) async {
     savedKind = kind;
+    savedUntil=validUntil;
     savedDirection = direction;
     savedItems = items;
     return 'saved';
@@ -83,11 +90,13 @@ class OrderFixture extends PointageRepository {
     required String orderId,
     required int expectedVersion,
     required List<Map<String, dynamic>> items,
+    String? validUntil,
   }) async {
     if (stale) {
       throw const PostgrestException(message: 'conflict', code: '40001');
     }
     updatedOrder = orderId;
+    savedUntil=validUntil;
     this.expectedVersion = expectedVersion;
     savedItems = items;
     return expectedVersion + 1;
@@ -102,9 +111,18 @@ class OrderFixture extends PointageRepository {
     increment = quantity;
     return 1 + quantity;
   }
+  @override
+  Future<int> updateTransportOrderDeadline({required String orderId,required int expectedVersion,required String validUntil})async{
+    if(stale)throw StateError('Ordre modifié par un autre utilisateur. Actualisez.');
+    updatedOrder=orderId;this.expectedVersion=expectedVersion;savedUntil=validUntil;return expectedVersion+1;
+  }
 }
 
 Future<void> press(WidgetTester tester, String label) async {
+  if(label.startsWith('Créer l’')||label=='Enregistrer les modifications'){
+    final state=tester.state(find.byType(CreateTransportOrderScreen)) as dynamic;
+    if(state.validUntil==null){state.setState((){state.validUntil=DateTime(2099,12,31);state.untilText.text='31/12/2099';});await tester.pump();}
+  }
   final button = find.text(label);
   if (button.evaluate().isEmpty) {
     await tester.scrollUntilVisible(
@@ -123,12 +141,102 @@ Future<void> press(WidgetTester tester, String label) async {
   await tester.tap(button);
   await tester.pumpAndSettle();
 }
+Future<void> chooseIso(WidgetTester tester,int index,String code)async{
+  final field=find.descendant(of:find.byKey(ValueKey('order-iso-$index')),matching:find.byType(TextField));
+  await tester.ensureVisible(field);await tester.pumpAndSettle();await tester.tap(field);
+  await tester.enterText(field,code);await tester.pumpAndSettle();
+  await tester.tap(find.widgetWithText(MenuItemButton,code).last);await tester.pumpAndSettle();
+}
 
 void main() {
+  for(final direction in ['RESTITUTION','LIVRAISON']){
+    testWidgets('deadline-only edit preserves used articles and displays the $direction label',(tester)async{
+      final kind=direction=='RESTITUTION'?'ERO':'EDO';
+      final repo=OrderFixture()..rows=[article('a','MSC',direction:direction,quantity:5,used:1,canEditDeadline:true)];
+      await tester.pumpWidget(MaterialApp(home:TransportOrdersScreen(repository:repo,direction:direction)));await tester.pumpAndSettle();
+      await tester.tap(find.text('Modifier la date · $kind'));await tester.pumpAndSettle();
+      expect(find.text(direction=='RESTITUTION'?'Date de restitution limite':'Date d’enlèvement'),findsOneWidget);
+      await tester.tap(find.text('OK'));await tester.pumpAndSettle();
+      await tester.tap(find.text('Enregistrer'));await tester.pumpAndSettle();
+      expect(repo.updatedOrder,'order-a');expect(repo.expectedVersion,3);expect(repo.savedUntil,matches(RegExp(r'^\d{4}-\d\d-\d\d$')));
+      expect(repo.savedItems,isNull);expect(repo.rows.single.quantity,5);expect(repo.rows.single.reserved,1);
+    });
+  }
+  testWidgets('deadline-only action is hidden without the server permission',(tester)async{
+    final repo=OrderFixture()..rows=[article('a','MSC',canEditDeadline:false)];
+    await tester.pumpWidget(MaterialApp(home:TransportOrdersScreen(repository:repo,direction:'LIVRAISON')));await tester.pumpAndSettle();
+    expect(find.textContaining('Modifier la date'),findsNothing);
+  });
+  testWidgets('deadline is required and selecting its date persists it on the order',(tester)async{
+    final repo=OrderFixture()..rows=[];
+    await tester.pumpWidget(MaterialApp(home:CreateTransportOrderScreen(repository:repo,direction:'RESTITUTION')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField,'Référence *'),'ERO-DATE');
+    await tester.tap(find.byKey(const ValueKey('order-carrier')));await tester.pumpAndSettle();
+    await tester.tap(find.text('MSC · MSC').last);await tester.pumpAndSettle();
+    await chooseIso(tester,0,'22G1');
+    final save=find.text('Créer l’ERO');await tester.ensureVisible(save);await tester.tap(save);await tester.pumpAndSettle();
+    expect(repo.savedItems,isNull);
+    final state=tester.state(find.byType(CreateTransportOrderScreen)) as dynamic;
+    expect(state.validUntil,isNull);
+    final date=find.byKey(const ValueKey('order-valid-until'));
+    await tester.ensureVisible(date);await tester.pumpAndSettle();await tester.tap(date);await tester.pumpAndSettle();
+    expect(find.byType(DatePickerDialog),findsOneWidget);
+    await tester.tap(find.text('OK'));await tester.pumpAndSettle();
+    await press(tester,'Créer l’ERO');
+    expect(repo.savedUntil,matches(RegExp(r'^\d{4}-\d\d-\d\d$')));
+    expect(repo.savedItems!.single['armateur_id'],'MSC');
+  });
+  testWidgets('typing a new recognized ISO registers it through the order form',(tester)async{
+    final repo=OrderFixture()..rows=[];
+    await tester.pumpWidget(MaterialApp(home:CreateTransportOrderScreen(repository:repo,direction:'LIVRAISON')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField,'Référence *'),'EDO-ISO');
+    await tester.tap(find.byKey(const ValueKey('order-carrier')));await tester.pumpAndSettle();
+    await tester.tap(find.text('MSC · MSC').last);await tester.pumpAndSettle();
+    final iso=find.descendant(of:find.byKey(const ValueKey('order-iso-0')),matching:find.byType(TextField));
+    await tester.ensureVisible(iso);await tester.pumpAndSettle();await tester.enterText(iso,'45H1');
+    await press(tester,'Créer l’EDO');
+    expect(repo.savedItems!.single['iso_code'],'45H1');
+  });
   for (final scenario in [
     ('RESTITUTION', 'ERO', 'ERO · Restitution'),
     ('LIVRAISON', 'EDO', 'EDO · Livraison'),
   ]) {
+    testWidgets(
+      '${scenario.$2} list and creation use only their delivery or restitution label',
+      (tester) async {
+        final repo = OrderFixture()..rows = [];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TransportOrdersScreen(
+              repository: repo,
+              direction: scenario.$1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            '${scenario.$2} · ${scenario.$1 == 'LIVRAISON' ? 'Livraison' : 'Restitution'}',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Aucun ${scenario.$2}. Créez un ${scenario.$2}.'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('un EDO ou un ERO'), findsNothing);
+        await tester.tap(find.text('Créer un ${scenario.$2}'));
+        await tester.pumpAndSettle();
+        expect(
+          find.widgetWithText(AppBar, 'Créer un ${scenario.$2}'),
+          findsOneWidget,
+        );
+        expect(find.text('Créer EDO / ERO'), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
     testWidgets(
       '${scenario.$1} fixes and disables ${scenario.$2}, including on hover',
       (tester) async {
@@ -183,11 +291,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('MAE · Maersk').last);
         await tester.pumpAndSettle();
-        await tester.enterText(
-          find.widgetWithText(TextFormField, 'ISO article 1'),
-          '22G1',
-        );
-        await press(tester, 'Créer l’ordre');
+        await chooseIso(tester,0,'22G1');
+        await press(tester, 'Créer l’${scenario.$2}');
         expect(repo.savedKind, scenario.$2);
         expect(repo.savedDirection, scenario.$1);
       },
@@ -231,18 +336,15 @@ void main() {
         find.widgetWithText(TextFormField, 'Référence *'),
         'ERO-SEARCH',
       );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'ISO article 1'),
-        '22G1',
-      );
-      await press(tester, 'Créer l’ordre');
+      await chooseIso(tester,0,'22G1');
+      await press(tester, 'Créer l’ERO');
       expect(repo.savedKind, 'ERO');
       expect(repo.savedDirection, 'RESTITUTION');
       expect(repo.savedItems!.first['armateur_id'], 'MAE');
     },
   );
   testWidgets(
-    'unconfirmed carrier query cannot silently submit the previous selection',
+    'a newly typed carrier is saved explicitly instead of the previous selection',
     (tester) async {
       final repo = OrderFixture();
       await tester.pumpWidget(
@@ -264,12 +366,11 @@ void main() {
       await tester.tap(find.widgetWithText(TextFormField, 'Référence *'));
       await tester.pumpAndSettle();
       await press(tester, 'Enregistrer les modifications');
-      expect(find.text('Sélectionnez un armateur de la liste'), findsOneWidget);
-      expect(repo.savedItems, isNull);
+      expect(repo.savedItems!.single['armateur_id'], 'UNKNOWN');
     },
   );
   testWidgets(
-    'one header groups carriers; exhausted item can receive quantity but cannot be selected',
+    'one header groups carriers; quantity can only change through Modifier',
     (tester) async {
       final repo = OrderFixture();
       await tester.pumpWidget(
@@ -291,72 +392,37 @@ void main() {
           .toList();
       expect(select.first.onPressed, isNull);
       expect(select.last.onPressed, isNotNull);
-      await tester.tap(find.byTooltip('Ajouter de la quantité').first);
+      expect(find.byTooltip('Ajouter de la quantité'), findsNothing);
+      await tester.tap(find.text('Modifier').first);
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'Quantité à ajouter'),
-        '5',
+        find.widgetWithText(TextFormField, 'Quantité totale *').first,
+        '6',
       );
-      await press(tester, 'Ajouter');
-      expect(repo.increasedItem, 'item-a');
-      expect(repo.increment, 5);
+      await press(tester, 'Enregistrer les modifications');
+      expect(repo.updatedOrder, 'order-a');
+      expect(repo.expectedVersion, 3);
+      expect(repo.savedItems!.first['quantity'], 6);
+      expect(repo.increasedItem, isNull);
     },
   );
-  testWidgets('clerk creates one ERO with same ISO for different carriers', (
-    tester,
-  ) async {
-    final repo = OrderFixture();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: CreateTransportOrderScreen(
-          repository: repo,
-          direction: 'RESTITUTION',
-        ),
-      ),
-    );
+  testWidgets('one ERO shares a single carrier across distinct ISO articles',(tester)async{
+    final repo=OrderFixture();
+    await tester.pumpWidget(MaterialApp(home:CreateTransportOrderScreen(repository:repo,direction:'RESTITUTION')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Booking'), findsNothing);
-    expect(find.text('ERO · Restitution'), findsWidgets);
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Référence *'),
-      'ero-new',
-    );
-    await tester.tap(
-      find.widgetWithText(DropdownMenuFormField<String>, 'Armateur *').first,
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('MAE · Maersk').last);
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'ISO article 1'),
-      '22G1',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Quantité totale *').first,
-      '3',
-    );
-    await press(tester, 'Ajouter un article');
-    final second = find
-        .widgetWithText(DropdownMenuFormField<String>, 'Armateur *')
-        .last;
-    await tester.ensureVisible(second);
-    await tester.tap(second);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('MSC · MSC').last);
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'ISO article 2'),
-      '22G1',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Quantité totale *').last,
-      '4',
-    );
-    await press(tester, 'Créer l’ordre');
-    expect(repo.savedKind, 'ERO');
-    expect(repo.savedItems, [
-      {'iso_code': '22G1', 'armateur_id': 'MAE', 'quantity': 3},
-      {'iso_code': '22G1', 'armateur_id': 'MSC', 'quantity': 4},
+    await tester.enterText(find.widgetWithText(TextFormField,'Référence *'),'ERO-NEW');
+    await tester.tap(find.byKey(const ValueKey('order-carrier')));await tester.pumpAndSettle();
+    await tester.tap(find.text('MAE · Maersk').last);await tester.pumpAndSettle();
+    await chooseIso(tester,0,'22G1');
+    await tester.enterText(find.widgetWithText(TextFormField,'Quantité totale *').first,'3');
+    await press(tester,'Ajouter un article');await chooseIso(tester,1,'45G1');
+    await tester.enterText(find.widgetWithText(TextFormField,'Quantité totale *').last,'4');
+    final state=tester.state(find.byType(CreateTransportOrderScreen)) as dynamic;
+    expect((state.rows as List).map((dynamic row)=>row.armateur).toSet(),{'MAE'});
+    await press(tester,'Créer l’ERO');
+    expect(repo.savedKind,'ERO');expect(repo.savedItems,[
+      {'iso_code':'22G1','armateur_id':'MAE','quantity':3},
+      {'iso_code':'45G1','armateur_id':'MAE','quantity':4},
     ]);
   });
   testWidgets(
@@ -382,11 +448,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('MAE · Maersk').last);
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'ISO article 1'),
-        '45G1',
-      );
-      await press(tester, 'Créer l’ordre');
+      await chooseIso(tester,0,'45G1');
+      await press(tester, 'Créer l’ERO');
       expect(repo.savedItems, isNull);
       await press(tester, 'Ouvrir l’ordre existant');
       expect(find.text('Modifier EDO EDO-A'), findsOneWidget);
@@ -417,31 +480,8 @@ void main() {
           .readOnly,
       true,
     );
-    expect(
-      tester
-          .widget<TextField>(
-            find.descendant(
-              of: find.widgetWithText(TextFormField, 'ISO article 1'),
-              matching: find.byType(TextField),
-            ),
-          )
-          .readOnly,
-      true,
-    );
-    expect(
-      tester
-          .widget<TextField>(
-            find.descendant(
-              of: find
-                  .widgetWithText(DropdownMenuFormField<String>, 'Armateur *')
-                  .first,
-              matching: find.byType(TextField),
-            ),
-          )
-          .enabled,
-      false,
-    );
-    expect(find.byTooltip('Supprimer l’article'), findsOneWidget);
+    expect(tester.widget<TextField>(find.descendant(of:find.byKey(const ValueKey('order-iso-0')),matching:find.byType(TextField))).enabled,false);
+    expect(find.byKey(const ValueKey('order-carrier')),findsNothing);
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Quantité totale *').first,
       '10',

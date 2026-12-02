@@ -7,26 +7,47 @@ while (root is not null && !Directory.Exists(Path.Combine(root.FullName, "migrat
 if (root is null) throw new DirectoryNotFoundException("Run from the repository.");
 foreach (var file in Directory.GetFiles(Path.Combine(root.FullName, "migration/sqlserver"), "*.sql"))
 {
-    using var reader = File.OpenText(file);
+    var source = File.ReadAllText(file);
+    using var reader = new StringReader(source);
     _ = new TSql170Parser(true).Parse(reader, out var errors);
     if (errors.Count != 0) throw new InvalidDataException(Path.GetFileName(file) + ": " +
         string.Join("; ", errors.Select(e => e.Line + ":" + e.Message)));
+    foreach (System.Text.RegularExpressions.Match batch in System.Text.RegularExpressions.Regex.Matches(source, @"EXEC\s+sys\.sp_executesql\s+N'((?:[^']|'')*)';")) {
+        using var embedded = new StringReader(batch.Groups[1].Value.Replace("''", "'"));
+        _ = new TSql170Parser(true).Parse(embedded, out var embeddedErrors);
+        if (embeddedErrors.Count != 0) throw new InvalidDataException(Path.GetFileName(file) + " embedded SQL: " +
+            string.Join("; ", embeddedErrors.Select(e => e.Line + ":" + e.Message)));
+    }
 }
 var item = new OrderItemInput(null, "22G1", "MAE", 1);
 void Check(bool condition, string name) { if (!condition) throw new Exception(name); }
-Check(OrderRules.Create(new("ERO", "REF-1", [item])).Length == 0, "valid ERO");
-Check(OrderRules.Create(new("EDO", "REF-2", [item])).Length == 0, "valid EDO");
+Check(OrderRules.Create(new("ERO", "REF-1", [item],new DateOnly(2099,12,31))).Length == 0, "valid ERO");
+Check(OrderRules.Create(new("EDO", "REF-2", [item],new DateOnly(2099,12,31))).Length == 0, "valid EDO");
 Check(OrderRules.Create(new("BOOKING", "REF-3", [item])).Length > 0, "no new Booking");
 Check(OrderRules.Create(new("ERO", " ", [item])).Length > 0, "required reference");
 Check(OrderRules.Items([item with { Quantity = 0 }]).Length > 0, "positive quantity");
 Check(OrderRules.Items([item with { Quantity = 1000001 }]).Length > 0, "maximum quantity");
 Check(OrderRules.Items([item, item with { IsoCode = "22g1" }]).Length > 0, "carrier+ISO duplicate");
-Check(OrderRules.Items([item, item with { ArmateurId = "MSC" }]).Length == 0, "different carriers");
+Check(OrderRules.Items([item, item with { ArmateurId = "MSC" }]).Length > 0, "mixed carriers rejected for new order");
+Check(OrderRules.Items([item,item with{IsoCode="45G1"}]).Length==0,"two ISO articles share one operator");
+Check(OrderRules.Items([item with {IsoCode="45H1"}]).Length==0,"new formatted ISO reaches transactional registration");
+foreach(var iso in new[]{"55G1","45R1","L5G1","22P3","45P3","42P3","22U1","45U1","42U1","22K2"})Check(OrderRules.Items([item with{IsoCode=iso}]).Length==0,"approved OPS ISO "+iso);
+Check(OrderRules.Items([item with{IsoCode="42G1"}]).Length==0,"new reference can be registered through Gate");
+Check(OrderRules.Create(new("ERO","REF-DATE",[item])).Length>0,"deadline required");
+Check(OrderRules.ErrorCode([item with{IsoCode="é2G1"}],new DateOnly(2099,12,31))=="iso_not_allowed","precise malformed ISO error");
 Check(OrderRules.Items([item with { ArmateurId = "MAE " }]).Length > 0, "no padded carrier identifiers");
 Check(OrderRules.Items([item with { IsoCode = "é2G1" }]).Length > 0, "ASCII ISO");
 Check(OrderRules.Create(new("ERO", "REF-4", [item with { Id = Guid.NewGuid() }])).Length > 0, "no existing ID on create");
 Check(OrderRules.Items(Enumerable.Repeat(item, 51).ToArray()).Length > 0, "item count limit");
 Console.WriteLine("PASS: SQL Server 2025 syntax parsing and API order validation. SQL execution/integration remains a separate server check.");
+ReportSnapshotContract.Validate("{\"clients\":[],\"documents\":[],\"stock\":[],\"isoRules\":[],\"evpRules\":[]}");
+Check(ReportSnapshotContract.Diagnostic(new InvalidDataException("Report snapshot array missing: isoRules"))=="snapshot_missing_isoRules","safe report missing-field diagnostic");
+Check(ReportSnapshotContract.Diagnostic(new Exception("secret or raw business payload"))=="report_source_check_failed","no raw exception content in report diagnostic");
+foreach(var invalidSnapshot in new[]{"[]","{\"clients\":[]}","{\"clients\":[],\"documents\":[],\"stock\":null,\"isoRules\":[],\"evpRules\":[]}"}){
+    var rejected=false;
+    try{ReportSnapshotContract.Validate(invalidSnapshot);}catch(InvalidDataException){rejected=true;}
+    Check(rejected,"incomplete report snapshot rejected");
+}
 Check(AccountRules.Username("agent01"), "normal identifier without email");
 Check(AccountRules.Username("+212600000000"), "phone identifier");
 Check(!AccountRules.Username("agent 01") && !AccountRules.Username("ab") && !AccountRules.Username("équipe"), "unambiguous ASCII identifier");
@@ -35,6 +56,9 @@ Check(AccountRules.Normalize("Agent01") == "AGENT01", "case-insensitive account 
 Check(AccountRules.Password("A long normal password"), "long passphrase");
 Check(!AccountRules.Password("short") && !AccountRules.Password(new string('x',129)), "password bounds");
 Check(AccountRules.Roles(["admin","entree"]), "allowed roles");
+Check(AccountRules.Roles(["gate"]),"logical Gate profile accepted");
+Check(AccountRules.StoredRoles(["gate"]).Order().SequenceEqual(new[]{"entree","sortie"}),"Gate has entry and exit only");
+Check(AccountRules.StoredRoles(["entree"]).Order().SequenceEqual(new[]{"entree","sortie"}),"legacy entry maps to Gate");
 Check(!AccountRules.Roles(["admin","admin"]) && !AccountRules.Roles(["owner"]) && !AccountRules.Roles([]), "reject invalid roles");
 var hasher=AccountRules.Hasher();
 var hash=hasher.HashPassword("fixture","A long normal password");
@@ -53,6 +77,37 @@ var temporary=new System.Security.Claims.ClaimsPrincipal(new System.Security.Cla
 try { await actors.Resolve(temporary,CancellationToken.None); throw new Exception("temporary password accessed business operations"); }
 catch(PasswordChangeRequiredException) { }
 Console.WriteLine("PASS: account rules, salted password hashing, session token generation, anonymous and temporary-password restrictions.");
+var relay = new ReportSmtpConfig("172.17.18.43", 25, "e-services@marsamaroc.co.ma", "starttls", "", "");
+var mailInput = new ReportMailInput(relay, ["test@example.invalid"], "Test", Guid.NewGuid().ToString(),
+    "2026-11-24T08:00:00Z", "2026-11-24T07:00:00Z", "2026-11-24T08:00:00Z", Convert.ToBase64String(new byte[] {80,75,3,4}));
+Check(NativeSmtpEndpoints.Validate(mailInput) is null, "internal relay without authentication");
+Check(NativeSmtpEndpoints.Validate(mailInput with { Config = relay with { Security = "tls" } }) == "smtp_implicit_tls_unsupported", "reject implicit TLS instead of silently changing it");
+Check(NativeSmtpEndpoints.Validate(mailInput with { Recipients = ["test@example.invalid\r\nBcc:other@example.invalid"] }) == "invalid_recipients", "reject mail header injection");
+Check(NativeSmtpEndpoints.Validate(mailInput with { Recipients = ["test@example.invalid", "TEST@example.invalid"] }) == "invalid_recipients", "reject duplicate recipients");
+Check(NativeSmtpEndpoints.Validate(mailInput with { Config = relay with { From = "Sender <test@example.invalid>" } }) == "invalid_smtp", "strict sender address");
+Check(NativeSmtpEndpoints.Validate(mailInput with { Config = relay with { Security = "relay", Username = "user", Password = "secret" } }) == "smtp_auth_requires_tls", "no credentials on unencrypted relay");
+using (var smtpClient = NativeSmtpEndpoints.Client(relay)) {
+    Check(smtpClient.Host == relay.Host && smtpClient.Port == 25 && smtpClient.EnableSsl, "STARTTLS on port25");
+    Check(!smtpClient.UseDefaultCredentials && smtpClient.Credentials is null, "no implicit Windows SMTP credentials");
+}
+using (var reportMessage = NativeSmtpEndpoints.Message(mailInput, [80,75,3,4])) {
+    Check(reportMessage.To.Count == 0 && reportMessage.Bcc.Count == 1, "recipients remain private");
+    Check(reportMessage.Attachments.Count == 1 && reportMessage.Attachments[0].ContentType.MediaType == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel attachment uses memory stream");
+    Check(reportMessage.Headers["Message-ID"]?.Contains(mailInput.Id) == true, "stable per-run message identity");
+}
+Console.WriteLine("PASS: native SMTP config, STARTTLS, addresses and Excel message construction. No SMTP connection or mail sent.");
+var fullReportJson=System.Text.Json.JsonSerializer.Serialize(new { clients=new[] { new {name=new string('é',10000)} },documents=Array.Empty<object>(),stock=Array.Empty<object>(),isoRules=Array.Empty<object>(),evpRules=Array.Empty<object>() });
+var jsonRows=new System.Data.DataTable();jsonRows.Columns.Add("json",typeof(string));
+foreach(var chunk in fullReportJson.Chunk(2033))jsonRows.Rows.Add(new string(chunk));
+using(var jsonReader=jsonRows.CreateDataReader())Check(await SqlJsonResult.Read(jsonReader,CancellationToken.None)==fullReportJson,"complete SQL JSON across long/chunked results");
+var incompleteJson=new System.Data.DataTable();incompleteJson.Columns.Add("json",typeof(string));incompleteJson.Rows.Add(fullReportJson[..2033]);
+using(var incompleteReader=incompleteJson.CreateDataReader()){
+    try{await SqlJsonResult.Read(incompleteReader,CancellationToken.None);throw new Exception("truncated JSON accepted");}
+    catch(InvalidDataException){ }
+}
+var longCell=new System.Data.DataTable();longCell.Columns.Add("json",typeof(string));longCell.Rows.Add(fullReportJson);
+using(var longReader=longCell.CreateDataReader())Check(await SqlJsonResult.Read(longReader,CancellationToken.None)==fullReportJson,"complete nvarchar(max) JSON cell");
+Console.WriteLine("PASS: long SQL JSON, row fragments and malformed response validation using in-memory readers. No database called.");
 Check(GateRules.Container("CSQU3054383") && GateRules.Container(" csqu3054383 "), "ISO6346 valid check digit and normalization");
 Check(!GateRules.Container("CSQU3054384") && !GateRules.Container("CSQU3054383X"), "ISO6346 wrong checksum and overlong identity");
 var gate = new EnterVisitInput("12345-A-06", "AB123456", "loaded", Guid.NewGuid(), Container: "CSQU3054383");

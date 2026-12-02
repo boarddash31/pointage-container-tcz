@@ -15,6 +15,7 @@ if not exist "%~dp0logs" mkdir "%~dp0logs"
 set "ZENATA_SQL_BACKEND_LOG=%~dp0logs\backend-%RANDOM%-%RANDOM%.log"
 set "ASPNETCORE_URLS=http://127.0.0.1:19091"
 set "ASPNETCORE_ENVIRONMENT=Production"
+set "Logging__EventLog__LogLevel__Default=None"
 echo Demarrage SQL Server : http://172.17.18.208:9091/
 echo Journal API : "%ZENATA_SQL_BACKEND_LOG%"
 echo Garder cette console ouverte. Ctrl+C arrete l'API et le serveur web.

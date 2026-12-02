@@ -33,10 +33,12 @@ public static class AccountEndpoints
         admin.MapPost("/", async (CreateAccountInput input, ClaimsPrincipal user, ActorResolver actors, AccountStore accounts, CancellationToken ct) => {
             if (!AccountRules.Username(input.Username) || !AccountRules.Password(input.Password) || !AccountRules.Roles(input.Roles) ||
                 string.IsNullOrWhiteSpace(input.DisplayName) || input.DisplayName.Length > 200 || input.ExistingProfileId == Guid.Empty) return Invalid();
+            input=input with{Roles=AccountRules.StoredRoles(input.Roles)};
             return Results.Content(await accounts.Create(await actors.Resolve(user, ct), input, ct), "application/json", statusCode: 201);
         });
         admin.MapPut("/{id:guid}", async (Guid id, UpdateAccountInput input, ClaimsPrincipal user, ActorResolver actors, AccountStore accounts, CancellationToken ct) => {
             if (input.ExpectedVersion < 1 || input.Active is null || !AccountRules.Roles(input.Roles)) return Invalid();
+            input=input with{Roles=AccountRules.StoredRoles(input.Roles)};
             return Results.Content(await accounts.Update(await actors.Resolve(user, ct), id, input, ct), "application/json");
         });
         admin.MapPost("/{id:guid}/password", async (Guid id, ResetPasswordInput input, ClaimsPrincipal user, ActorResolver actors, AccountStore accounts, CancellationToken ct) => {

@@ -12,9 +12,9 @@ if not exist "backend\Pointage.ConnectionCheck\Pointage.ConnectionCheck.csproj" 
 )
 pushd "%~dp0backend"
 dotnet build Pointage.ConnectionCheck -c Release --nologo
-if errorlevel 1 goto erreur
+if not "%ERRORLEVEL%"=="0" goto erreur
 dotnet run --project Pointage.ConnectionCheck -c Release --no-build -- --allow-unverified-server-for-diagnostic
-if errorlevel 1 goto erreur
+if not "%ERRORLEVEL%"=="0" goto erreur
 popd
 pause
 exit /b 0

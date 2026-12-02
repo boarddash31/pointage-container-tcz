@@ -64,6 +64,9 @@ function reportWindow(job,due){
   return {from:new Date(to.getTime()-job.hours*3600000).toISOString(),to:to.toISOString()};
 }
 const email=value=>typeof value==='string'&&value.length<=254&&/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(value);
+// A dedicated carrier report always uses the agreed client stock template,
+// including legacy saved jobs and already queued payloads marked "standard".
+const reportLayout=(lineId,layout)=>lineId?'shift_client':layout??'standard';
 function checkJob(input,{preview=false}={}){
   const keys=['name','enabled','recipients','client_ids','schedule','period','hours','line_id','layout','shift_start','shift_end'];
   if(!input||Object.keys(input).some(k=>!keys.includes(k)))fail('invalid_job');
@@ -74,6 +77,6 @@ function checkJob(input,{preview=false}={}){
   if(input.layout!==undefined&&!['standard','shift_client'].includes(input.layout))fail('invalid_layout');
   if(input.layout==='shift_client'&&!input.line_id)fail('dedicated_line_required');
   const schedule=checkSchedule(input.schedule);reportWindow(input,new Date());
-  return {...input,schedule,name:input.name.trim(),recipients:[...new Set(input.recipients)],client_ids:[...new Set(input.client_ids)]};
+  return {...input,layout:reportLayout(input.line_id,input.layout),schedule,name:input.name.trim(),recipients:[...new Set(input.recipients)],client_ids:[...new Set(input.client_ids)]};
 }
-module.exports={ReportsError,checkJob,checkSchedule,nextDue,reportWindow,dateAt,email};
+module.exports={ReportsError,checkJob,checkSchedule,nextDue,reportWindow,dateAt,email,reportLayout};

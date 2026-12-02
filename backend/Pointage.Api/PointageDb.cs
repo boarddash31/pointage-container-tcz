@@ -26,10 +26,14 @@ public sealed class PointageDb(string connectionString)
             await using var connection=new SqlConnection(connectionString);await connection.OpenAsync(cancellation);
             await using var transaction=(SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable,cancellation);
             await using var command=new SqlCommand(procedure,connection,transaction){CommandType=CommandType.StoredProcedure,CommandTimeout=30};command.Parameters.AddRange(all);
-            var result=await command.ExecuteScalarAsync(cancellation);
-            await transaction.CommitAsync(cancellation);return result as string??"[]";
+            string result;
+            await using(var reader=await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess,cancellation))result=await SqlJsonResult.Read(reader,cancellation);
+            await transaction.CommitAsync(cancellation);return result;
         }
-        return (await Scalar(procedure, cancellation, all)) as string ?? "[]";
+        await using var ordinaryConnection=new SqlConnection(connectionString);await ordinaryConnection.OpenAsync(cancellation);
+        await using var ordinaryCommand=new SqlCommand(procedure,ordinaryConnection){CommandType=CommandType.StoredProcedure,CommandTimeout=30};ordinaryCommand.Parameters.AddRange(all);
+        await using var ordinaryReader=await ordinaryCommand.ExecuteReaderAsync(CommandBehavior.SequentialAccess,cancellation);
+        return await SqlJsonResult.Read(ordinaryReader,cancellation);
     }
 }
 

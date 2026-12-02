@@ -30,3 +30,16 @@ test('there is no fallback source or credential forwarding to an arbitrary HTTP 
  await assert.rejects(source.snapshot({from:'2026-11-21T00:00:00Z',to:'2026-11-22T00:00:00Z'},null),e=>e.code==='data_source_unavailable');assert.equal(requests,1);
  await assert.rejects(source.authorize('old.supabase.jwt'),e=>e.code==='invalid_session');assert.equal(requests,1);
 });
+
+test('large SQL report snapshot survives streamed UTF-8 fragments and malformed data is never silently replaced',async()=>{
+ const data={clients:[{id:actor,name:'Opérations é'.repeat(1000)}],documents:[],stock:[],isoRules:[],evpRules:[]};
+ const bytes=Buffer.from(JSON.stringify(data));assert.ok(bytes.length>2033);
+ const source=new SqlSource({key,fetcher:async()=>new Response(new ReadableStream({start(controller){for(let offset=0;offset<bytes.length;offset+=2033)controller.enqueue(bytes.subarray(offset,offset+2033));controller.close();}}))});
+ const window={from:'2026-11-24T00:00:00Z',to:'2026-11-25T00:00:00Z'};
+ assert.deepEqual(await source.snapshot(window),data);
+ for(const body of [bytes.subarray(0,2033).toString(),'{"clients":[]}',JSON.stringify({...data,stock:null})]){
+  await assert.rejects(new SqlSource({key,fetcher:async()=>new Response(body)}).snapshot(window),e=>e.code==='invalid_data_response');
+ }
+ const backendError=new SqlSource({key,fetcher:async()=>new Response('{"error":"invalid_data_response"}',{status:503})});
+ await assert.rejects(backendError.snapshot(window),e=>e.code==='invalid_data_response');
+});

@@ -57,6 +57,14 @@ Future<void> login(SqlServerApi api) => api
     .login(username: 'agent.msc', password: 'temporary-password')
     .then((_) {});
 void main() {
+  test('deadline-only SQL API uses version and date without resending order articles',()async{
+    final api=apiFor((request)async{
+      expect(request.method,'PUT');expect(request.url.path,'/api/orders/$item/deadline');
+      expect(jsonDecode(request.body),{'expected_version':3,'valid_until':'2099-12-31'});
+      return json({'version':4});
+    });await login(api);
+    expect(await api.updateOrderDeadline(id:item,expectedVersion:3,validUntil:'2099-12-31'),4);
+  });
   test(
     'entry retries retain their request ID only while the first outcome is unknown',
     () async {

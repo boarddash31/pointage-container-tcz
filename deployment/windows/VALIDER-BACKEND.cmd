@@ -7,7 +7,7 @@ if not exist "%~dp0backend\Pointage.Checks\Pointage.Checks.csproj" (
   exit /b 1
 )
 where dotnet.exe >nul 2>&1
-if errorlevel 1 (
+if not "%ERRORLEVEL%"=="0" (
   echo SDK .NET absent du PATH. Fermer puis rouvrir la session apres installation.
   pause
   exit /b 1
@@ -20,19 +20,19 @@ echo Aucun lancement d'API, import ou appel a la base de donnees.
 echo Journal : "%ZENATA_VALIDATION_LOG%"
 pushd "%~dp0backend"
 dotnet --version > "%ZENATA_VALIDATION_LOG%" 2>&1
-if errorlevel 1 goto erreur
+if not "%ERRORLEVEL%"=="0" goto erreur
 echo [1/4] Compilation des controles et de l'API...
 dotnet build Pointage.Checks -c Release --nologo >> "%ZENATA_VALIDATION_LOG%" 2>&1
-if errorlevel 1 goto erreur
+if not "%ERRORLEVEL%"=="0" goto erreur
 echo [2/4] Compilation de l'outil de migration, sans l'executer...
 dotnet build Pointage.Migration -c Release --nologo >> "%ZENATA_VALIDATION_LOG%" 2>&1
-if errorlevel 1 goto erreur
+if not "%ERRORLEVEL%"=="0" goto erreur
 echo [3/4] Compilation de l'outil Admin, sans l'executer...
 dotnet build Pointage.Admin -c Release --nologo >> "%ZENATA_VALIDATION_LOG%" 2>&1
-if errorlevel 1 goto erreur
+if not "%ERRORLEVEL%"=="0" goto erreur
 echo [4/4] Verification de syntaxe SQL et tests locaux des regles et comptes...
 dotnet run --project Pointage.Checks -c Release --no-build >> "%ZENATA_VALIDATION_LOG%" 2>&1
-if errorlevel 1 goto erreur
+if not "%ERRORLEVEL%"=="0" goto erreur
 popd
 echo.
 echo VALIDATION BACKEND REUSSIE

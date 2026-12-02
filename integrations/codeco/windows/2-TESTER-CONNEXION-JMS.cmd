@@ -1,0 +1,8 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+call "%~dp0_JAVA.cmd"
+if errorlevel 1 goto fin
+"%CODECO_JAVA%" -cp "%~dp0classes;%~dp0lib/*" GatewayLauncher check
+:fin
+pause

@@ -303,7 +303,7 @@ class _PointageShellState extends State<PointageShell> {
         );
       }
       final admin = roles.contains('admin');
-      bool allowed(String role) => admin || roles.contains(role);
+      bool allowed(String role) => admin || roles.contains(role) || (roles.contains('gate')&&(role=='entree'||role=='sortie'));
       final canEnter = allowed('entree'), canExit = allowed('sortie');
       final activeProcess = canEnter && canExit ? process : (canEnter ? 0 : 1);
       final repo = widget.repository;

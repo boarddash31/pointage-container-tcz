@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
-const {ReportsError,checkJob,nextDue,reportWindow,email}=require('./calendar.cjs');
+const {ReportsError,checkJob,nextDue,reportWindow,email,reportLayout}=require('./calendar.cjs');
 const fail=(code,status)=>{throw new ReportsError(code,status);};
 class Store{
  constructor(directory,{webRoot}={}){
@@ -17,6 +17,7 @@ class Store{
    CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES jobs(id),slot TEXT NOT NULL,payload TEXT NOT NULL,state TEXT NOT NULL,scheduled_at TEXT NOT NULL,created_at TEXT NOT NULL,finished_at TEXT,owner TEXT,lease_until TEXT,error_code TEXT,artifact TEXT,summary TEXT,UNIQUE(job_id,slot));
    CREATE INDEX IF NOT EXISTS runs_pending ON runs(state,created_at);
    CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,entity TEXT NOT NULL);`);
+  this.db.exec(`CREATE TABLE IF NOT EXISTS deleted_jobs(job_id TEXT PRIMARY KEY REFERENCES jobs(id),deleted_at TEXT NOT NULL,actor TEXT NOT NULL);`);
  }
  transaction(fn){this.db.exec('BEGIN IMMEDIATE');try{const result=fn();this.db.exec('COMMIT');return result;}catch(e){this.db.exec('ROLLBACK');throw e;}}
  audit(actor,action,entity){this.db.prepare('INSERT INTO audit(at,actor,action,entity) VALUES(?,?,?,?)').run(new Date().toISOString(),actor,action,entity);}
@@ -38,17 +39,33 @@ class Store{
    this.db.prepare('INSERT INTO config VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,payload=excluded.payload,actor=excluded.actor,changed_at=excluded.changed_at').run(input.version+1,JSON.stringify(c),actor,new Date().toISOString());
    this.audit(actor,'SMTP_UPDATED','smtp');return this.smtp();});
  }
- jobs(){return this.db.prepare('SELECT * FROM jobs ORDER BY changed_at DESC').all().map(r=>({...JSON.parse(r.payload),id:r.id,version:r.version,enabled:!!r.enabled,next_due:r.next_due}));}
+ jobs(){return this.db.prepare('SELECT * FROM jobs WHERE NOT EXISTS(SELECT 1 FROM deleted_jobs WHERE job_id=jobs.id) ORDER BY changed_at DESC').all().map(r=>{const job=JSON.parse(r.payload);return {...job,layout:reportLayout(job.line_id,job.layout),id:r.id,version:r.version,enabled:!!r.enabled,next_due:r.next_due};});}
  job(id){return this.jobs().find(j=>j.id===id)??null;}
  saveJob(id,input,version,actor,ready){const job=checkJob(input);if(job.enabled&&!ready)fail('configuration_required');
   if(job.enabled&&job.schedule.kind==='once'&&!nextDue(job.schedule,new Date()))fail('schedule_in_past');
-  return this.transaction(()=>{const old=id?this.db.prepare('SELECT * FROM jobs WHERE id=?').get(id):null;
+  return this.transaction(()=>{const old=id?this.db.prepare('SELECT * FROM jobs WHERE id=? AND NOT EXISTS(SELECT 1 FROM deleted_jobs WHERE job_id=jobs.id)').get(id):null;
    if(id&&!old)fail('not_found',404);if((old?.version??0)!==version)fail('version_conflict',409);
    id=id??crypto.randomUUID();const next=job.enabled?nextDue(job.schedule,new Date()):null;
    this.db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,payload=excluded.payload,enabled=excluded.enabled,next_due=excluded.next_due,actor=excluded.actor,changed_at=excluded.changed_at').run(id,version+1,JSON.stringify(job),job.enabled?1:0,next,actor,new Date().toISOString());
    this.db.prepare("UPDATE runs SET state='canceled',finished_at=? WHERE job_id=? AND state IN ('queued','extracting')").run(new Date().toISOString(),id);
    this.audit(actor,'JOB_SAVED',id);return this.job(id);});
  }
+ deleteJob(id,version,actor){
+  if(!Number.isInteger(version)||version<1)fail('invalid_version');
+  return this.transaction(()=>{
+   const old=this.db.prepare('SELECT * FROM jobs WHERE id=? AND NOT EXISTS(SELECT 1 FROM deleted_jobs WHERE job_id=jobs.id)').get(id);
+   if(!old)fail('not_found',404);if(old.version!==version)fail('version_conflict',409);
+   const now=new Date().toISOString(),payload={...JSON.parse(old.payload),enabled:false};
+   this.db.prepare('UPDATE jobs SET enabled=0,next_due=NULL,version=version+1,payload=?,actor=?,changed_at=? WHERE id=?').run(JSON.stringify(payload),actor,now,id);
+   this.db.prepare('INSERT INTO deleted_jobs(job_id,deleted_at,actor) VALUES(?,?,?)').run(id,now,actor);
+   this.db.prepare("UPDATE runs SET state='canceled',finished_at=?,owner=NULL,lease_until=NULL WHERE job_id=? AND state IN ('queued','extracting')").run(now,id);
+   this.audit(actor,'JOB_DELETED',id);return {deleted:true};
+  });
+ }
+ retryRun(id,actor){return this.transaction(()=>{
+  const result=this.db.prepare("UPDATE runs SET state='queued',finished_at=NULL,error_code=NULL,owner=NULL,lease_until=NULL WHERE id=? AND state='failed' AND NOT EXISTS(SELECT 1 FROM deleted_jobs WHERE job_id=runs.job_id)").run(id);
+  if(!result.changes)fail('retry_not_allowed',409);this.audit(actor,'RUN_RETRIED',id);return {id};
+ });}
  enqueue(job,due,slot,actor){const id=crypto.randomUUID(),window=reportWindow(job,due);
   this.db.prepare("INSERT OR IGNORE INTO runs(id,job_id,slot,payload,state,scheduled_at,created_at) VALUES(?,?,?,?,'queued',?,?)").run(id,job.id,slot,JSON.stringify({job,window,actor}),due,new Date().toISOString());return id;}
  runNow(id,actor){return this.transaction(()=>{const job=this.job(id);if(!job)fail('not_found',404);this.audit(actor,'RUN_REQUESTED',id);return this.enqueue(job,new Date().toISOString(),'manual:'+crypto.randomUUID(),actor);});}
@@ -68,7 +85,7 @@ class Store{
  heartbeat(id,owner){this.db.prepare("UPDATE runs SET lease_until=? WHERE id=? AND owner=? AND state IN ('extracting','sending')").run(new Date(Date.now()+600000).toISOString(),id,owner);}
  sending(id,owner,artifact,summary){return this.db.prepare("UPDATE runs SET state='sending',artifact=?,summary=? WHERE id=? AND owner=? AND state='extracting'").run(artifact,JSON.stringify(summary),id,owner).changes===1;}
  finish(id,owner,state,errorCode=null,summary=null){this.db.prepare("UPDATE runs SET state=?,error_code=?,finished_at=?,summary=COALESCE(?,summary) WHERE id=? AND owner=? AND state IN ('extracting','sending')").run(state,errorCode,new Date().toISOString(),summary?JSON.stringify(summary):null,id,owner);}
- runs(){return this.db.prepare('SELECT id,job_id,payload,state,scheduled_at,created_at,finished_at,error_code,summary,artifact FROM runs ORDER BY created_at DESC,id DESC LIMIT 200').all().map(({payload,...r})=>({...r,name:JSON.parse(payload).job.name,window:JSON.parse(payload).window,artifact:!!r.artifact,summary:r.summary?JSON.parse(r.summary):null}));}
+ runs(){return this.db.prepare('SELECT id,job_id,payload,state,scheduled_at,created_at,finished_at,error_code,summary,artifact,EXISTS(SELECT 1 FROM deleted_jobs WHERE job_id=runs.job_id) job_deleted FROM runs ORDER BY created_at DESC,id DESC LIMIT 200').all().map(({payload,job_deleted,...r})=>({...r,job_deleted:!!job_deleted,name:JSON.parse(payload).job.name,window:JSON.parse(payload).window,artifact:!!r.artifact,summary:r.summary?JSON.parse(r.summary):null}));}
  artifact(id){const run=this.db.prepare('SELECT artifact FROM runs WHERE id=?').get(id);return run?.artifact??null;}
  close(){this.db.close();}
 }

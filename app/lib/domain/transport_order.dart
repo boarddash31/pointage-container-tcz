@@ -14,8 +14,15 @@ class TransportOrderItem {
     this.orderId,
     this.version = 1,
     this.everUsed = 0,
+    this.validUntil,
+    this.expired = false,
+    this.canEditDeadline = false,
   });
   final String? orderId;
+  final String? validUntil;
+  final bool expired;
+  final bool canEditDeadline;
+  String get deadlineLabel => kind == 'ERO' ? 'Date de restitution limite' : 'Date d’enlèvement';
   final int version, everUsed;
   bool get hasHistory => everUsed > 0 || reserved + completed > 0;
   final String id, reference, kind, direction, armateur, iso;
@@ -27,6 +34,9 @@ class TransportOrderItem {
         orderId: j['order_id'] as String?,
         version: (j['version'] as num?)?.toInt() ?? 1,
         everUsed: (j['ever_used'] as num?)?.toInt() ?? 0,
+        validUntil: j['valid_until'] as String?,
+        expired: j['expired'] == true,
+        canEditDeadline: j['can_edit_deadline'] == true,
         reference: j['reference'] as String,
         kind: j['kind'] as String,
         direction: j['direction'] as String,
@@ -48,6 +58,10 @@ class TransportOrder {
   String get kind => items.first.kind;
   String get direction => items.first.direction;
   int get version => items.first.version;
+  String? get validUntil=>items.first.validUntil;
+  bool get expired=>items.first.expired;
+  bool get canEditDeadline=>items.first.canEditDeadline;
+  String get deadlineLabel=>items.first.deadlineLabel;
   static List<TransportOrder> group(List<TransportOrderItem> items) {
     final groups = <String, List<TransportOrderItem>>{};
     for (final item in items) {

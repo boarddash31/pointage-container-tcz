@@ -1,0 +1,61 @@
+{
+    "version":  "1.0.2",
+    "files":  [
+                  {
+                      "path":  "BUILD.json",
+                      "sha256":  "1612e393b8fbf99b0f2fbc3f6f57a1d8156af1fd6e38a2ebdaad209ae36c0287"
+                  },
+                  {
+                      "path":  "CONFIGURER.cmd",
+                      "sha256":  "d13d1007e9b55309b0277917d1593e83116fdd6578b3583b4deb2effc90f7662"
+                  },
+                  {
+                      "path":  "DEMARRER-BATCH.cmd",
+                      "sha256":  "72f22525aedb703b6d01377331ef85c9d72be8b75238c0868494cd0096b7ca38"
+                  },
+                  {
+                      "path":  "IMPORTER-UNE-FOIS.cmd",
+                      "sha256":  "b023a2fe7ccfef5cf7b8e45ae46ea5787a585a47479dd71f0aae61ef8bc209ef"
+                  },
+                  {
+                      "path":  "LIRE-MOI.md",
+                      "sha256":  "90bdcfeff696ac3acea4f8d07c70457672173bb2a05075648490c2833efa25ae"
+                  },
+                  {
+                      "path":  "navis-reference-batch.jar",
+                      "sha256":  "a1546ff553e4514edc94c76bbadeb0e7249fc28bb96aadef567fd5a3ff05bf9a"
+                  },
+                  {
+                      "path":  "NOTICE-CORRECTIF.txt",
+                      "sha256":  "b333aa93789751528483ec6d4f09000951c6cf679f05f0213ecea30648240616"
+                  },
+                  {
+                      "path":  "TESTER-NAVIS.cmd",
+                      "sha256":  "b31e25b3ef07bf05ddf048950b38c1cefe126bd22bbf9097f5a7846a500be059"
+                  },
+                  {
+                      "path":  "TESTER-SQL.cmd",
+                      "sha256":  "867efe9766c50ca36aac5b972192c57164c76198179a4275f6204436ec047bf4"
+                  },
+                  {
+                      "path":  "VALIDATION.md",
+                      "sha256":  "d4b8b997e4d1fa8a85cb5075605cd00b3b77cc329714b4549724e92ace9dbe65"
+                  },
+                  {
+                      "path":  "_JAVA.cmd",
+                      "sha256":  "2dc0783cbd10b31aeac9ad2ed93ab4765b45bd34110d01464df1bfbc2f4f00a4"
+                  },
+                  {
+                      "path":  "config/local.example.properties",
+                      "sha256":  "d1d009b41b46f635082048da0b2e3fe6d8dcaf3c2094478cd31692ed95c3e48d"
+                  },
+                  {
+                      "path":  "SQL/01_CREER_REFERENTIEL.sql",
+                      "sha256":  "827709f62cd8b40232830b2c10546a4c440343aa13abd1a2a944bc2e82609676"
+                  },
+                  {
+                      "path":  "SQL/02_CONTROLER_IMPORT.sql",
+                      "sha256":  "8d4dcbabe8251c5f9aa0f4005c39df23b0e26e7fcb2fc44bd3a06e220d5d395b"
+                  }
+              ]
+}

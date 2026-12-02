@@ -41,7 +41,7 @@ test('dedicated report filters each twin slot and stock, never leaking another l
  r.stock.push({...r.stock[0],container_number:'OTHER000002',armateur_id:'CMACGM'});
  r.isoRules=[{iso_code:'22G1',category:'20 DV',size_feet:20,effective_from:'2026-01-01'}];r.evpRules=[{size_feet:20,factor:1,effective_from:'2026-01-01'}];
  const d=reportData(r,window,[],'MSC');assert.equal(d.entries.length,1);assert.equal(d.stock.length,1);
- const bytes=await workbook(d,window,'Rapport MSC','shift_client');assert.ok(!bytes.includes(Buffer.from('OTHER000002')));assert.ok(!bytes.includes(Buffer.from('CMACGM')));assert.ok(bytes.includes(Buffer.from('RECAP')));assert.ok(bytes.includes(Buffer.from('NON CLASSES')));
+ const bytes=await workbook(d,window,'Rapport MSC','shift_client');assert.ok(!bytes.includes(Buffer.from('OTHER000002')));assert.ok(!bytes.includes(Buffer.from('CMACGM')));assert.ok(bytes.includes(Buffer.from('RECAP')));assert.ok(!bytes.includes(Buffer.from('NON CLASSES')));
  assert.throws(()=>checkJob({...job(),layout:'shift_client',line_id:''}),/dedicated_line_required/);
  assert.equal(checkJob({...job(),layout:'shift_client',line_id:'MSC'}).line_id,'MSC');
 });

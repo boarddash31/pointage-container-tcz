@@ -22,7 +22,7 @@ if not "%ZENATA_ADMIN_BUILD_EXIT%"=="0" (
  exit /b %ZENATA_ADMIN_BUILD_EXIT%
 )
 "%~dp0node.exe" "%~dp0verifier-runtime-sql.cjs" >> "%ZENATA_ADMIN_BUILD_LOG%" 2>&1
-if errorlevel 1 (
+if not "%ERRORLEVEL%"=="0" (
  echo CONTROLE RUNTIME EN ECHEC. Consulter le journal indique.
  pause
  exit /b 1

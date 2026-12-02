@@ -26,7 +26,7 @@ public final class CodecoGateway {
     private static final String REQUEST_TOPIC="logistic/outgoingMessagesRequest/xmlOutgoingMessagesRequestTopic";
     private static final String RESPONSE_TOPIC="logistic/containerDepartureConfirmationMessage/xmlContainerDepartureConfirmationMessageTopic";
     public static void main(String[] args) {
-        Connection connection=null; Session session=null; InitialContext naming=null; int exitCode=0;
+        Connection connection=null; Session session=null; InitialContext naming=null; int exitCode=0;String phase="CONFIGURATION";
         try{
             URI endpoint=URI.create(required("CODECO_API_URL"));
             boolean loopback="http".equals(endpoint.getScheme())&&SetHelper.local(endpoint.getHost());
@@ -39,50 +39,63 @@ public final class CodecoGateway {
             String user=System.getenv("JMS_USERNAME"),password=System.getenv("JMS_PASSWORD");
             if((user==null)!=(password==null))throw new IllegalArgumentException("incomplete_jms_credentials");
             if(user!=null){env.put(Context.SECURITY_PRINCIPAL,user);env.put(Context.SECURITY_CREDENTIALS,password);}
-            naming=new InitialContext(env);
+            phase="JNDI_CONTEXT";naming=new InitialContext(env);
+            phase="CONNECTION_FACTORY_LOOKUP";
             ConnectionFactory factory=(ConnectionFactory)naming.lookup(required("JMS_CONNECTION_FACTORY"));
+            phase="JMS_AUTHENTICATION";
             connection=user==null?factory.createConnection():factory.createConnection(user,password);
+            phase="JMS_CLIENT_ID";
             connection.setClientID(required("JMS_CLIENT_ID"));
+            phase="TRANSACTED_SESSION";
             session=connection.createSession(true,Session.SESSION_TRANSACTED);
+            if(!session.getTransacted())throw new IllegalStateException("transaction_not_supported");
+            phase="TOPIC_LOOKUP";
             Topic input=(Topic)naming.lookup(optional("JMS_REQUEST_TOPIC_JNDI",REQUEST_TOPIC)),output=(Topic)naming.lookup(optional("JMS_RESPONSE_TOPIC_JNDI",RESPONSE_TOPIC));
+            phase="DURABLE_SUBSCRIPTION";
             MessageConsumer consumer=session.createDurableSubscriber(input,required("JMS_SUBSCRIPTION_NAME"));
+            phase="RESPONSE_PRODUCER";
             MessageProducer producer=session.createProducer(output); producer.setDeliveryMode(DeliveryMode.PERSISTENT);
             HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).followRedirects(HttpClient.Redirect.NEVER).build();
             connection.start();
             System.out.println("CODECO gateway ready; durable subscription active.");
             while(!Thread.currentThread().isInterrupted()){
+                phase="RECEIVE";
                 Message incoming=consumer.receive(1000);if(incoming==null)continue;
                 try{
+                    phase="REQUEST_XML";
                     if(!(incoming instanceof TextMessage))throw new IllegalArgumentException("request_is_not_text");
                     Map<String,String> criteria=RequestParser.request(((TextMessage)incoming).getText());
                     String body=RequestParser.json(criteria);
                     HttpRequest request=HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(90))
                         .header("Authorization","Bearer "+token).header("Content-Type","application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(body,StandardCharsets.UTF_8)).build();
-                    HttpResponse<InputStream> reply=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
+                    phase="CODECO_HTTP";HttpResponse<InputStream> reply=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
                     String xml;
                     try(InputStream stream=reply.body()){
                         byte[] bytes=stream.readNBytes(16000001);if(bytes.length>16000000)throw new IllegalArgumentException("response_limit");
                         xml=new String(bytes,StandardCharsets.UTF_8);
                     }
                     if(reply.statusCode()==204){session.commit();continue;}
-                    if(reply.statusCode()!=200)throw new IllegalStateException("api_rejected_request");
+                    if(reply.statusCode()!=200){System.err.println("CODECO API HTTP status: "+reply.statusCode());throw new IllegalStateException("api_rejected_request");}
+                    phase="RESPONSE_XML";
                     RequestParser.validateResponse(xml,criteria);
+                    phase="JMS_PUBLICATION";
                     TextMessage response=session.createTextMessage(xml);
                     String correlation=incoming.getJMSCorrelationID();
                     response.setJMSCorrelationID(correlation==null?incoming.getJMSMessageID():correlation);
                     producer.send(response);
-                    session.commit(); // Receive acknowledgement and reply publication share ONE broker transaction.
+                    phase="JMS_COMMIT";session.commit(); // Receive acknowledgement and reply publication share ONE broker transaction.
                     System.out.println("CODECO response committed to broker; downstream MSC delivery is tracked by webMethods.");
                 }catch(Exception failed){
                     try{session.rollback();}catch(Exception ignored){}
                     // Stop instead of acknowledging/loss or an endless poison-message loop. IT recovery/DLQ policy owns retries.
-                    throw new IllegalStateException("request_failed_unacknowledged");
+                    throw new IllegalStateException("request_failed_unacknowledged",failed);
                 }
             }
         }catch(Exception failed){
             // Never log credentials, connection strings, XML payloads or uncontrolled vendor exception messages.
-            System.err.println("CODECO gateway stopped. Review the local API status and IT configuration; any failed request remains unacknowledged.");
+            Throwable kind=failed.getCause()==null?failed:failed.getCause();
+            System.err.println("CODECO gateway stopped at "+phase+" ("+kind.getClass().getSimpleName()+"). Any failed request remains unacknowledged; inspect broker state before replay.");
             exitCode=1;
         }finally{
             if(session!=null)try{session.close();}catch(Exception ignored){}

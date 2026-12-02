@@ -12,6 +12,7 @@ import '../data/freepool_export.dart';
 import '../data/pointage_repository.dart';
 import '../domain/container_number.dart';
 import '../domain/container_iso.dart';
+import '../domain/navis_receipt.dart';
 import '../domain/booking_group.dart';
 import '../domain/transport_order.dart';
 import 'transport_orders_screen.dart';
@@ -108,26 +109,39 @@ class _EntryScreenState extends State<EntryScreen> {
   OperatorRecord? operator, operator2;
   final isoController = TextEditingController();
   final iso2Controller = TextEditingController();
+  final lineText=TextEditingController(),line2Text=TextEditingController();
+  bool n4Known=false,n4Known2=false;
+  Set<String> registeredIsos={};
   String iso='', iso2='', kind='loaded';
-  bool isTwin=false, busy=false, isPrinting=false;
+  bool isTwin=false, busy=false;
   int _activeTwinIndex = 0;
   final PageController _twinPageController = PageController();
   bool _isPickerOpen=false;
   String? lookupHint, lookupHint2;
-  Uint8List? _lastBonBytes;
-  String? _lastVisitId;
-  String? _lastPlate;
   TransportOrderItem? orderItem,orderItem2;
+  bool get lockedEro=>widget.repository.usesSql && (kind=='loaded'?n4Known:orderItem!=null);
+  bool get lockedEro2=>widget.repository.usesSql && (kind=='loaded'?n4Known2:orderItem2!=null);
+  Widget manualLine(bool second)=>TextFormField(key:ValueKey('manual-line-${second?2:1}'),controller:second?line2Text:lineText,
+    textCapitalization:TextCapitalization.characters,maxLength:64,
+    decoration:InputDecoration(labelText:'Armateur ${second?2:1} *',counterText:'',prefixIcon:const Icon(Icons.business)),
+    onChanged:(value)=>setState((){final id=value.trim().toUpperCase();final op=id.isEmpty?null:OperatorRecord(id,id,'');if(second){operator2=op;}else{operator=op;}}),
+    validator:(value)=>RegExp(r'^[A-Z0-9_-]{2,64}$').hasMatch(((value??'').isEmpty?(second?operator2:operator)?.id??'':value!).trim().toUpperCase())?null:'Code de ligne maritime requis');
   Future<void> pickOrder({bool second=false})async{
     final selected=await Navigator.push<TransportOrderItem>(context,MaterialPageRoute(builder:(_)=>TransportOrdersScreen(
       repository:widget.repository,direction:kind=='loaded'?'RESTITUTION':'LIVRAISON')));
     if(selected==null||!mounted)return;
+    if(selected.expired){message(context,selected.kind=='ERO'?'La date limite de restitution est dépassée.':'La date limite d’enlèvement est dépassée.');return;}
     if(isTwin&&!selected.iso.startsWith('2')){message(context,'Le mode 2 conteneurs exige des articles de 20 pieds.');return;}
     setState((){
       final op=operators.where((o)=>o.id==selected.armateur).firstOrNull;
       if(second){orderItem2=selected;booking2.text=selected.reference;iso2=selected.iso;iso2Controller.text=iso2;operator2=op;}
       else{orderItem=selected;booking.text=selected.reference;iso=selected.iso;isoController.text=iso;operator=op;}
+      if(second){line2Text.text=selected.armateur;operator2??=OperatorRecord(selected.armateur,selected.armateur,'');}
+      else{lineText.text=selected.armateur;operator??=OperatorRecord(selected.armateur,selected.armateur,'');}
     });
+    if(widget.repository.usesSql && kind=='loaded' && ContainerNumber.isValid(second?number2:number)) {
+      await lookupNavis(second);
+    }
   }
   Widget orderReferenceField({bool second=false}) => TextFormField(
     controller: second ? booking2 : booking,
@@ -201,9 +215,11 @@ class _EntryScreenState extends State<EntryScreen> {
   Future<void> loadOperators() async {
     try{
       final records=await widget.repository.operators();
+      final types=await widget.repository.isoTypes();
       if(mounted){
         setState((){
           operators=records;
+          registeredIsos={for(final type in types)type['iso_code'] as String};
         });
       }
     }catch(_){
@@ -218,7 +234,7 @@ class _EntryScreenState extends State<EntryScreen> {
       }catch(_){ if(mounted)message(context,'Catalogue des armateurs indisponible.'); }
     }
   }
-  @override void dispose(){for(final c in [plate,cin,booking,booking2,haulier,lane,damage,damage2,seal,seal2,isoController,iso2Controller,...boxes,...boxes2]){c.dispose();}
+  @override void dispose(){for(final c in [plate,cin,booking,booking2,haulier,lane,damage,damage2,seal,seal2,isoController,iso2Controller,lineText,line2Text,...boxes,...boxes2]){c.dispose();}
     for(final f in [plateFocus,cinFocus,bookingFocus,bookingFocus2,isoFocus,iso2Focus,...focus,...focus2]){f.dispose();}
     _twinPageController.dispose();
     modeScrollController.dispose();super.dispose();}
@@ -249,6 +265,7 @@ class _EntryScreenState extends State<EntryScreen> {
   String get number=>boxes.map((x)=>x.text).join().toUpperCase();
   String get number2=>boxes2.map((x)=>x.text).join().toUpperCase();
   Future<void> lookup() async {
+    if(widget.repository.usesSql && kind=='loaded'){await lookupNavis(false);return;}
     final requestedNumber=number;
     if(requestedNumber.length!=11||!ContainerNumber.isValid(requestedNumber))return;
     try{
@@ -264,6 +281,7 @@ class _EntryScreenState extends State<EntryScreen> {
     }catch(e){if(mounted)setState(()=>lookupHint='Recherche indisponible : $e');}
   }
   Future<void> lookup2() async {
+    if(widget.repository.usesSql && kind=='loaded'){await lookupNavis(true);return;}
     final requestedNumber=number2;
     if(requestedNumber.length!=11||!ContainerNumber.isValid(requestedNumber))return;
     try{
@@ -277,6 +295,37 @@ class _EntryScreenState extends State<EntryScreen> {
         lookupHint2='ISO et armateur repris du référentiel.';
       });
     }catch(e){if(mounted)setState(()=>lookupHint2='Recherche indisponible : $e');}
+  }
+  Future<Map<String,dynamic>?> navisReference(String number) async {
+    final result=await widget.repository.read('container-reference',{'number':number});
+    final rows=List<Map<String,dynamic>>.from(result as List);
+    return rows.isEmpty?null:rows.single;
+  }
+  Future<void> lookupNavis(bool second) async {
+    final requested=second?number2:number;
+    if(!ContainerNumber.isValid(requested))return;
+    String hint;
+    try {
+      final reference=await navisReference(requested);
+      if(!mounted || (second?number2:number)!=requested)return;
+      setState((){if(second){n4Known2=reference!=null;}else{n4Known=reference!=null;}});
+      if(reference!=null){
+        final line=reference['line_operator'] as String? ?? '';
+        final op=operators.where((o)=>o.id==line).firstOrNull??(reference['operator_known']==true&&line!='UNK'?OperatorRecord(line,line,''):null);
+        final actual=reference['iso_code'] as String? ?? '';
+        setState((){
+          if(second){iso2=actual;iso2Controller.text=actual;operator2=op;}
+          else{iso=actual;isoController.text=actual;operator=op;}
+          if(second){line2Text.text=line;}else{lineText.text=line;}
+        });
+      }
+      final item=second?orderItem2:orderItem;
+      final error=NavisReceipt.error(reference,operator:item?.armateur??'',iso:item?.iso??'',registeredIsos:registeredIsos);
+      hint=reference==null?'TC absent de N4 : saisissez l’ISO et la ligne maritime. La fiche sera créée avec la restitution.':
+        error??(item==null?'N4 : ${reference['line_operator']} · ${reference['iso_code']}. Sélectionnez un ERO correspondant.':'N4 conforme : ${reference['line_operator']} · ${reference['iso_code']}.');
+    }catch(e){if(mounted&&(second?number2:number)==requested)setState((){if(second){n4Known2=false;}else{n4Known=false;}});hint='N4 indisponible : saisie manuelle possible. Les contrôles seront refaits à l’enregistrement.';}
+    if(!mounted || (second?number2:number)!=requested)return;
+    setState((){if(second){lookupHint2=hint;}else{lookupHint=hint;}});
   }
   Future<void> pasteFromClipboard({bool second = false}) async {
     try {
@@ -344,6 +393,7 @@ class _EntryScreenState extends State<EntryScreen> {
     focus2[0].requestFocus();
   }
   Future<void> pickOperator({bool forSecond = false}) async {
+    if(forSecond?lockedEro2:lockedEro){message(context,kind=='loaded'?'La ligne et l’ISO sont renseignés depuis N4. Sélectionnez un TC et un ERO correspondants.':'Armateur défini par l’article EDO. Choisissez un autre article pour le changer.');return;}
     if (_isPickerOpen) return;
     _isPickerOpen = true;
     try {
@@ -371,7 +421,7 @@ class _EntryScreenState extends State<EntryScreen> {
   Future<void> submit() async {
     if(orderItem==null||(isTwin&&orderItem2==null)){message(context,'Sélectionnez un article EDO / ERO pour chaque conteneur.');return;}
     if(!form.currentState!.validate())return;
-    if(operator==null){message(context,'Choisissez un armateur.');return;}
+    if(operator==null&&!(widget.repository.usesSql&&kind=='loaded')){message(context,'Choisissez un armateur.');return;}
     if(iso.trim().isEmpty || !RegExp(r'^[0-9A-Z]{4}$').hasMatch(iso.trim())){
       message(context,'Code ISO requis (4 caractères, ex: 22G1, 45G1).');
       return;
@@ -408,7 +458,7 @@ class _EntryScreenState extends State<EntryScreen> {
           message(context,'Code ISO requis pour le 2ème conteneur Twin.');
           return;
         }
-        if(operator2==null){
+        if(operator2==null&&!(widget.repository.usesSql&&kind=='loaded')){
           message(context,'Choisissez l’armateur du 2ème conteneur Twin.');
           return;
         }
@@ -416,15 +466,27 @@ class _EntryScreenState extends State<EntryScreen> {
     }
     setState(()=>busy=true);
     try{
+      if(widget.repository.usesSql && kind=='loaded'){
+        for(final slot in [0,if(isTwin)1]){
+          final item=slot==0?orderItem!:orderItem2!;
+          final typedIso=(slot==0?iso:iso2).trim().toUpperCase();
+          final typedLine=(slot==0?lineText.text:line2Text.text).trim().toUpperCase();
+          if(typedIso!=item.iso||(typedLine.isNotEmpty&&typedLine!=item.armateur))throw NavisReceiptException('Conteneur ${slot+1} : l’ISO et la ligne maritime doivent correspondre à l’article ERO.');
+          Map<String,dynamic>? reference;
+          try{reference=await navisReference(slot==0?number:number2);}catch(_){}
+          final error=NavisReceipt.error(reference,operator:item.armateur,iso:item.iso,registeredIsos:registeredIsos);
+          if(error!=null)throw NavisReceiptException('Conteneur ${slot+1} : $error');
+        }
+      }
       final visitId=await widget.repository.enter(
         plate:TruckPlate.format(plate.text),cin:cin.text.trim(),kind:kind,
-        iso:iso.trim(),armateur:operator!.id,
+        iso:iso.trim(),armateur:widget.repository.usesSql?orderItem!.armateur:operator!.id,
         containerNumber:kind=='loaded'?number:null,
         booking:kind=='empty'?booking.text.trim():null,
         isTwin:isTwin,
         containerNumber2:(isTwin&&kind=='loaded')?number2:null,
         iso2:isTwin?iso2.trim():null,
-        armateur2:isTwin?(operator2?.id??operator!.id):null,
+        armateur2:isTwin?(widget.repository.usesSql?orderItem2!.armateur:operator2?.id??operator!.id):null,
         orderItemId:orderItem?.id,orderItemId2:isTwin?orderItem2?.id:null,
         operationalDetails: {
           'haulier':haulier.text.trim(), 'lane':lane.text.trim(),
@@ -440,12 +502,13 @@ class _EntryScreenState extends State<EntryScreen> {
       try{
         final documents=widget.repository.documentService;
         outcome=await documents.finalizeLatest(visitId,'ENTREE');
-        if(mounted){message(context,outcome.warning!=null?
+        if(mounted){message(context,widget.repository.usesSql&&kind=='loaded'?
+          'Restitution validée : stock mis à jour et visite clôturée.${outcome.warning==null?'':' ${outcome.warning}'}':outcome.warning!=null?
           'Entrée enregistrée et bon cloud archivé. ${outcome.warning}':(outcome.printed?
           'Entrée enregistrée, bon archivé et impression demandée.':
           'Entrée enregistrée avec succès.'));}
       }catch(error){
-        if(mounted)message(context,'Entrée enregistrée. Bon PDF à réessayer dans Bons : $error');
+        if(mounted)message(context,'Entrée enregistrée. Bon PDF indisponible : $error');
       }
       final savedPlate = TruckPlate.format(plate.text);
       final savedContainer1 = kind == 'loaded' ? number : (booking.text.isNotEmpty ? booking.text : null);
@@ -480,15 +543,12 @@ class _EntryScreenState extends State<EntryScreen> {
         } catch (_) {}
       }
 
-      _lastBonBytes = bonBytes;
-      _lastVisitId = visitId;
-      _lastPlate = savedPlate;
 
       form.currentState!.reset();for(final c in [plate,cin,booking,booking2,haulier,lane,damage,damage2,seal,seal2,isoController,iso2Controller,...boxes,...boxes2]){c.clear();}
       setState((){
         orderItem=null;orderItem2=null;operator=null;
         operator2=null;
-        lookupHint=null;lookupHint2=null;kind='loaded';isTwin=false;iso='';iso2='';
+        lookupHint=null;lookupHint2=null;kind='loaded';isTwin=false;iso='';iso2='';n4Known=false;n4Known2=false;lineText.clear();line2Text.clear();
       });
 
       // 1. Directly trigger native browser/windows print popup
@@ -844,135 +904,6 @@ class _EntryScreenState extends State<EntryScreen> {
     }
   }
 
-  Future<void> printDirectly() async {
-    if (busy || isPrinting) return;
-    setState(() => isPrinting = true);
-    try {
-      Uint8List? bytesToPrint;
-      String targetPlate = '';
-      String targetVisitId = '';
-      Map<String, dynamic>? visitData;
-
-      final currentPlate = plate.text.trim();
-      if (currentPlate.isNotEmpty) {
-        final formattedPlate = TruckPlate.format(currentPlate);
-        final cleanInput = currentPlate.replaceAll(RegExp(r'[^A-Z0-9]'), '').toUpperCase();
-
-        // 1. Exact formatted search
-        visitData = await widget.repository.visitData(plate: formattedPlate);
-
-        // 2. Exact raw search if different
-        if (visitData == null && currentPlate != formattedPlate) {
-          visitData = await widget.repository.visitData(plate: currentPlate);
-        }
-
-        // 3. Flexible normalized plate search in recent visits
-        if (visitData == null && cleanInput.isNotEmpty) {
-          final candidates = await widget.repository.visitRows(limit:100);
-          for (final c in candidates) {
-            final p = (c['plate'] as String? ?? '').replaceAll(RegExp(r'[^A-Z0-9]'), '').toUpperCase();
-            if (p == cleanInput || p.contains(cleanInput) || cleanInput.contains(p)) {
-              visitData = c;
-              break;
-            }
-          }
-        }
-
-        if (visitData != null) {
-          targetVisitId = visitData['id'] as String;
-          targetPlate = visitData['plate'] as String? ?? formattedPlate;
-        } else {
-          if (mounted) message(context, 'Aucune entrée trouvée pour le camion "$currentPlate".');
-          return;
-        }
-      } else {
-        // No plate typed: use last entered visit if available, or fetch latest overall
-        if (_lastVisitId != null && _lastVisitId!.isNotEmpty) {
-          targetVisitId = _lastVisitId!;
-          targetPlate = _lastPlate ?? '';
-          bytesToPrint = _lastBonBytes;
-        } else {
-          visitData = await widget.repository.visitData();
-          if (visitData != null) {
-            targetVisitId = visitData['id'] as String;
-            targetPlate = visitData['plate'] as String? ?? '';
-          } else {
-            if (mounted) message(context, 'Saisissez la plaque du camion pour imprimer son bon.');
-            return;
-          }
-        }
-      }
-
-      // Generate or retrieve PDF bytes
-      if (bytesToPrint == null && targetVisitId.isNotEmpty) {
-        final docs = widget.repository.documentService;
-        try {
-          bytesToPrint = await docs.prepareLatest(targetVisitId, 'ENTREE');
-        } catch (_) {}
-
-        // Fallback: build directly via BonPdfBuilder
-        if (bytesToPrint == null) {
-          visitData ??= await widget.repository.visitData(id: targetVisitId);
-          if (visitData != null) {
-            bytesToPrint = await BonPdfBuilder.buildA5(
-              document: {'kind': 'ENTREE', 'visit_id': targetVisitId, 'created_at': visitData['entered_at'] ?? DateTime.now().toIso8601String()},
-              visitData: visitData,
-            );
-          }
-        }
-      }
-
-      if (bytesToPrint == null) {
-        if (mounted) message(context, 'Impossible de générer le bon pour $targetPlate.');
-        return;
-      }
-
-      _lastBonBytes = bytesToPrint;
-      _lastVisitId = targetVisitId;
-      _lastPlate = targetPlate;
-
-      if (mounted) {
-        message(context, 'Impression lancée pour $targetPlate…');
-      }
-
-      // 1. Direct print / Layout print
-      await _sendToPrinter(bytesToPrint, kind: 'ENTREE', visitId: targetVisitId, plate: targetPlate);
-
-      // Re-assert fullscreen if enabled
-      if (widget.isFullScreen) {
-        FullscreenHelper.requestBrowserFullscreen();
-      }
-
-      // 2. Open confirmation dialog with reprint and download options
-      if (mounted) {
-        await showDialog(
-          context: context,
-          barrierDismissible: true,
-          builder: (_) => BonConfirmationDialog(
-            bytes: bytesToPrint!,
-            kind: 'ENTRÉE',
-            title: 'Bon d’Entrée · $targetPlate',
-            visitId: targetVisitId,
-            plate: targetPlate,
-            containerNumber: visitData?['container_number']?.toString() ?? visitData?['booking']?.toString(),
-            containerNumber2: visitData?['container_number_2']?.toString() ?? visitData?['booking2']?.toString(),
-            onNewTruck: () {
-              if (mounted) {
-                plateFocus.requestFocus();
-                if (widget.isFullScreen) FullscreenHelper.requestBrowserFullscreen();
-              }
-            },
-          ),
-        );
-        if (widget.isFullScreen) FullscreenHelper.requestBrowserFullscreen();
-      }
-    } catch (e) {
-      if (mounted) message(context, 'Erreur d’impression : $e');
-    } finally {
-      if (mounted) setState(() => isPrinting = false);
-    }
-  }
-
   Widget _buildBottomBar() {
     final screenWidth = MediaQuery.sizeOf(context).width;
     final showFullBadge = screenWidth >= 480;
@@ -1048,41 +979,6 @@ class _EntryScreenState extends State<EntryScreen> {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 0.2),
                 ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 5),
-
-          // 3. Bouton Print direct vers l'imprimante
-          InkWell(
-            key: const ValueKey('mobile-f11-print-btn'),
-            borderRadius: BorderRadius.circular(8),
-            onTap: busy || isPrinting ? null : printDirectly,
-            child: Container(
-              height: 38,
-              padding: const EdgeInsets.symmetric(horizontal: 7),
-              decoration: BoxDecoration(
-                color: const Color(0xff0e7490),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xff38bdf8), width: 1.0),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isPrinting) ...[
-                    const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    ),
-                    const SizedBox(width: 4),
-                    const Text('Print…', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
-                  ] else ...[
-                    const Icon(Icons.print_rounded, size: 16, color: Colors.white),
-                    const SizedBox(width: 3),
-                    const Text('Print', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
-                  ],
-                ],
               ),
             ),
           ),
@@ -1259,21 +1155,22 @@ class _EntryScreenState extends State<EntryScreen> {
                                     maxLength: 4,
                                     textCapitalization: TextCapitalization.characters,
                                     inputFormatters: [FilteringTextInputFormatter.allow(RegExp('[a-zA-Z0-9]')), UpperCaseFormatter()],
+                                    readOnly: lockedEro,
                                     onChanged: (v) {
                                       iso = v.trim().toUpperCase();
                                       setState(() {});
-                                      if (iso.length == 4) {
+                                      if (iso.length == 4 && !(widget.repository.usesSql&&kind=='loaded'&&!n4Known)) {
                                         pickOperator(forSecond: false);
                                       }
                                     },
-                                    onFieldSubmitted: (_) => pickOperator(forSecond: false),
+                                    onFieldSubmitted: (_) { if(!(widget.repository.usesSql&&kind=='loaded'&&!n4Known)) pickOperator(forSecond: false); },
                                     validator: (v) => RegExp(r'^[0-9A-Z]{4}$').hasMatch(v ?? '') ? null : 'Code ISO invalide',
                                   ),
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   flex: 6,
-                                  child: InkWell(
+                                  child: widget.repository.usesSql && kind=='loaded' && !n4Known ? manualLine(false) : InkWell(
                                     onTap: () => pickOperator(forSecond: false),
                                     borderRadius: BorderRadius.circular(11),
                                     child: InputDecorator(
@@ -1367,21 +1264,22 @@ class _EntryScreenState extends State<EntryScreen> {
                                     maxLength: 4,
                                     textCapitalization: TextCapitalization.characters,
                                     inputFormatters: [FilteringTextInputFormatter.allow(RegExp('[a-zA-Z0-9]')), UpperCaseFormatter()],
+                                    readOnly: lockedEro2,
                                     onChanged: (v) {
                                       iso2 = v.trim().toUpperCase();
                                       setState(() {});
-                                      if (iso2.length == 4) {
+                                      if (iso2.length == 4 && !(widget.repository.usesSql&&kind=='loaded'&&!n4Known2)) {
                                         pickOperator(forSecond: true);
                                       }
                                     },
-                                    onFieldSubmitted: (_) => pickOperator(forSecond: true),
+                                    onFieldSubmitted: (_) { if(!(widget.repository.usesSql&&kind=='loaded'&&!n4Known2)) pickOperator(forSecond: true); },
                                     validator: (v) => RegExp(r'^[0-9A-Z]{4}$').hasMatch(v ?? '') ? null : 'Code ISO invalide',
                                   ),
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   flex: 6,
-                                  child: InkWell(
+                                  child: widget.repository.usesSql && kind=='loaded' && !n4Known2 ? manualLine(true) : InkWell(
                                     onTap: () => pickOperator(forSecond: true),
                                     borderRadius: BorderRadius.circular(11),
                                     child: InputDecorator(
@@ -1602,22 +1500,22 @@ class _EntryScreenState extends State<EntryScreen> {
                             maxLength: 4,
                             textCapitalization: TextCapitalization.characters,
                             inputFormatters: [FilteringTextInputFormatter.allow(RegExp('[a-zA-Z0-9]')), UpperCaseFormatter()],
-                            readOnly: !widget.canCorrect && lookupHint == 'ISO et armateur repris du référentiel.',
+                            readOnly: lockedEro || (!widget.canCorrect && lookupHint == 'ISO et armateur repris du référentiel.'),
                             onChanged: (v) {
                               iso = v.trim().toUpperCase();
                               setState(() {});
-                              if (iso.length == 4) {
+                              if (iso.length == 4 && !(widget.repository.usesSql&&kind=='loaded'&&!n4Known)) {
                                 pickOperator(forSecond: false);
                               }
                             },
-                            onFieldSubmitted: (_) => pickOperator(forSecond: false),
+                            onFieldSubmitted: (_) { if(!(widget.repository.usesSql&&kind=='loaded'&&!n4Known)) pickOperator(forSecond: false); },
                             validator: (v) => RegExp(r'^[0-9A-Z]{4}$').hasMatch(v ?? '') ? null : 'Code ISO invalide',
                           ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           flex: 6,
-                          child: InkWell(
+                          child: widget.repository.usesSql && kind=='loaded' && !n4Known ? manualLine(false) : InkWell(
                             onTap: widget.canCorrect || lookupHint != 'ISO et armateur repris du référentiel.'
                                 ? () => pickOperator(forSecond: false)
                                 : null,
@@ -1672,20 +1570,6 @@ class _EntryScreenState extends State<EntryScreen> {
                               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton.tonalIcon(
-                          key: const ValueKey('desktop-direct-print-btn'),
-                          style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-                            backgroundColor: const Color(0xff0e7490).withValues(alpha: 0.15),
-                            foregroundColor: const Color(0xff0e7490),
-                          ),
-                          onPressed: busy || isPrinting ? null : printDirectly,
-                          icon: isPrinting
-                              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xff0e7490)))
-                              : const Icon(Icons.print_rounded),
-                          label: Text(isPrinting ? 'Impression…' : 'Imprimer bon', style: const TextStyle(fontWeight: FontWeight.bold)),
                         ),
                       ],
                     ),
@@ -1928,12 +1812,9 @@ class _ExitScreenState extends State<ExitScreen> {
   final reasonController = TextEditingController();
   late Future<List<TruckVisit>> visitsFuture;
   TruckVisit? selectedVisit;
-  bool busy = false, isPrinting = false;
+  bool busy = false;
   bool _isPickerOpen = false;
   List<OperatorRecord> operators = [];
-  Uint8List? _lastExitBytes;
-  String? _lastExitVisitId;
-  String? _lastExitPlate;
 
   // Active visit inspection & pickup state
   String? currentVisitId;
@@ -2150,7 +2031,7 @@ class _ExitScreenState extends State<ExitScreen> {
         final documents = widget.repository.documentService;
         outcome = await documents.finalizeLatest(visit.id, 'SORTIE');
       } catch (_) {
-        /* Retry in Bons. */
+        /* The transaction is recorded; historical reprinting is disabled. */
       }
       if (!mounted) return;
       message(context, 'Sortie confirmée pour le camion ${visit.plate}.');
@@ -2183,9 +2064,6 @@ class _ExitScreenState extends State<ExitScreen> {
         } catch (_) {}
       }
 
-      _lastExitBytes = pdfBytes;
-      _lastExitVisitId = visitId;
-      _lastExitPlate = visit.plate;
       setState(() {
         selectedVisit = null;
         currentVisitId = null;
@@ -2295,7 +2173,7 @@ class _ExitScreenState extends State<ExitScreen> {
         final documents = widget.repository.documentService;
         outcome = await documents.finalizeLatest(visit.id, 'SORTIE');
       } catch (_) {
-        /* Retry in Bons. */
+        /* The transaction is recorded; historical reprinting is disabled. */
       }
       if (!mounted) return;
       message(context, 'Livraison confirmée pour le camion ${visit.plate}.');
@@ -2304,9 +2182,6 @@ class _ExitScreenState extends State<ExitScreen> {
       final savedPlate = visit.plate;
       final savedContainer1 = c1.isNotEmpty ? c1 : visit.container;
       final savedContainer2 = isTwin ? c2 : visit.container2;
-      _lastExitBytes = pdfBytes;
-      _lastExitVisitId = visitId;
-      _lastExitPlate = savedPlate;
       setState(() {
         selectedVisit = null;
         currentVisitId = null;
@@ -2382,16 +2257,13 @@ class _ExitScreenState extends State<ExitScreen> {
         final documents = widget.repository.documentService;
         outcome = await documents.finalizeLatest(visit.id, 'ANNULATION');
       } catch (_) {
-        /* Retry in Bons. */
+        /* The transaction is recorded; historical reprinting is disabled. */
       }
 
       if (!mounted) return;
       message(context, 'Sortie sans dépose enregistrée pour le camion ${visit.plate} (Visite annulée).');
       final visitId = visit.id;
       final pdfBytes = outcome?.bytes;
-      _lastExitBytes = pdfBytes;
-      _lastExitVisitId = visitId;
-      _lastExitPlate = visit.plate;
 
       setState(() {
         selectedVisit = null;
@@ -2447,15 +2319,12 @@ class _ExitScreenState extends State<ExitScreen> {
         final documents = widget.repository.documentService;
         outcome = await documents.finalizeLatest(visit.id, 'ANNULATION');
       } catch (_) {
-        /* Retry in Bons. */
+        /* The transaction is recorded; historical reprinting is disabled. */
       }
       if (!mounted) return;
       message(context, 'Visite annulée avec visa responsable.');
       final visitId = visit.id;
       final pdfBytes = outcome?.bytes;
-      _lastExitBytes = pdfBytes;
-      _lastExitVisitId = visitId;
-      _lastExitPlate = visit.plate;
 
       setState(() {
         selectedVisit = null;
@@ -2772,146 +2641,6 @@ class _ExitScreenState extends State<ExitScreen> {
     }
   }
 
-  Future<void> printExitDirectly([TruckVisit? activeVisit]) async {
-    if (busy || isPrinting) return;
-    setState(() => isPrinting = true);
-    try {
-      Uint8List? bytesToPrint;
-      String targetPlate = '';
-      String targetVisitId = '';
-      String targetKind = 'SORTIE';
-      Map<String, dynamic>? visitData;
-
-      if (activeVisit != null) {
-        targetVisitId = activeVisit.id;
-        targetPlate = activeVisit.plate;
-        targetKind = activeVisit.exitedAt != null ? 'SORTIE' : 'ENTREE';
-      } else if (searchController.text.trim().isNotEmpty) {
-        final currentPlate = searchController.text.trim();
-        final formattedPlate = TruckPlate.format(currentPlate);
-        final cleanPlate = currentPlate.replaceAll(RegExp(r'[^A-Z0-9]'), '').toUpperCase();
-
-        // 1. Exact formatted
-        visitData = await widget.repository.visitData(plate: formattedPlate);
-
-        // 2. Raw plate
-        if (visitData == null && currentPlate != formattedPlate) {
-          visitData = await widget.repository.visitData(plate: currentPlate);
-        }
-
-        // 3. Flexible normalized plate search in recent visits
-        if (visitData == null && cleanPlate.isNotEmpty) {
-          final candidates = await widget.repository.visitRows(limit:100);
-          for (final c in candidates) {
-            final p = (c['plate'] as String? ?? '').replaceAll(RegExp(r'[^A-Z0-9]'), '').toUpperCase();
-            if (p == cleanPlate || p.contains(cleanPlate) || cleanPlate.contains(p)) {
-              visitData = c;
-              break;
-            }
-          }
-        }
-
-        if (visitData != null) {
-          targetVisitId = visitData['id'] as String;
-          targetPlate = visitData['plate'] as String? ?? formattedPlate;
-          targetKind = visitData['exit_kind'] != null ? 'SORTIE' : 'ENTREE';
-        } else {
-          if (mounted) message(context, 'Aucun camion trouvé pour la plaque "$currentPlate".');
-          return;
-        }
-      } else if (_lastExitBytes != null) {
-        bytesToPrint = _lastExitBytes;
-        targetVisitId = _lastExitVisitId ?? '';
-        targetPlate = _lastExitPlate ?? '';
-      } else {
-        visitData = await widget.repository.visitData();
-        if (visitData != null) {
-          targetVisitId = visitData['id'] as String;
-          targetPlate = visitData['plate'] as String? ?? '';
-          targetKind = visitData['exit_kind'] != null ? 'SORTIE' : 'ENTREE';
-        } else {
-          if (mounted) message(context, 'Saisissez la plaque du camion pour imprimer son bon.');
-          return;
-        }
-      }
-
-      // Prepare bytes
-      if (bytesToPrint == null && targetVisitId.isNotEmpty) {
-        final docs = widget.repository.documentService;
-        try {
-          bytesToPrint = await docs.prepareLatest(targetVisitId, targetKind);
-        } catch (_) {}
-
-        if (bytesToPrint == null && targetKind == 'SORTIE') {
-          try {
-            bytesToPrint = await docs.prepareLatest(targetVisitId, 'ENTREE');
-            if (bytesToPrint != null) targetKind = 'ENTREE';
-          } catch (_) {}
-        }
-
-        // Fallback: build with BonPdfBuilder
-        if (bytesToPrint == null) {
-          visitData ??= await widget.repository.visitData(id: targetVisitId);
-          if (visitData != null) {
-            bytesToPrint = await BonPdfBuilder.buildA5(
-              document: {'kind': targetKind, 'visit_id': targetVisitId, 'created_at': visitData['entered_at'] ?? DateTime.now().toIso8601String()},
-              visitData: visitData,
-            );
-          }
-        }
-      }
-
-      if (bytesToPrint == null) {
-        if (mounted) message(context, 'Impossible de générer le bon pour $targetPlate.');
-        return;
-      }
-
-      _lastExitBytes = bytesToPrint;
-      _lastExitVisitId = targetVisitId;
-      _lastExitPlate = targetPlate;
-
-      if (mounted) {
-        message(context, 'Impression lancée pour $targetPlate…');
-      }
-
-      // 1. Direct print / Layout print
-      await _sendToPrinter(bytesToPrint, kind: targetKind, visitId: targetVisitId, plate: targetPlate);
-
-      // Re-assert fullscreen if enabled
-      if (widget.isFullScreen) {
-        FullscreenHelper.requestBrowserFullscreen();
-      }
-
-      // 2. Open confirmation dialog with reprint and download options
-      if (mounted) {
-        await showDialog(
-          context: context,
-          barrierDismissible: true,
-          builder: (_) => BonConfirmationDialog(
-            bytes: bytesToPrint!,
-            kind: targetKind == 'SORTIE' ? 'SORTIE' : 'ENTRÉE',
-            title: 'Bon ${targetKind == 'SORTIE' ? 'de Sortie' : 'd’Entrée'} · $targetPlate',
-            visitId: targetVisitId,
-            plate: targetPlate,
-            containerNumber: activeVisit?.container ?? visitData?['container_number']?.toString(),
-            containerNumber2: activeVisit?.container2 ?? visitData?['container_number_2']?.toString(),
-            onNewTruck: () {
-              if (mounted) {
-                searchController.clear();
-                if (widget.isFullScreen) FullscreenHelper.requestBrowserFullscreen();
-              }
-            },
-          ),
-        );
-        if (widget.isFullScreen) FullscreenHelper.requestBrowserFullscreen();
-      }
-    } catch (e) {
-      if (mounted) message(context, 'Erreur d’impression : $e');
-    } finally {
-      if (mounted) setState(() => isPrinting = false);
-    }
-  }
-
   Widget _buildExitBottomBar(TruckVisit? activeVisit) {
     final canSubmit = activeVisit != null;
     final screenWidth = MediaQuery.sizeOf(context).width;
@@ -3002,41 +2731,6 @@ class _ExitScreenState extends State<ExitScreen> {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 0.2),
                 ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 5),
-
-          // 3. Bouton Print direct vers l'imprimante
-          InkWell(
-            key: const ValueKey('mobile-f11-exit-print-btn'),
-            borderRadius: BorderRadius.circular(8),
-            onTap: busy || isPrinting ? null : () => printExitDirectly(activeVisit),
-            child: Container(
-              height: 38,
-              padding: const EdgeInsets.symmetric(horizontal: 7),
-              decoration: BoxDecoration(
-                color: const Color(0xff0e7490),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xff38bdf8), width: 1.0),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isPrinting) ...[
-                    const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    ),
-                    const SizedBox(width: 4),
-                    const Text('Print…', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
-                  ] else ...[
-                    const Icon(Icons.print_rounded, size: 16, color: Colors.white),
-                    const SizedBox(width: 3),
-                    const Text('Print', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
-                  ],
-                ],
               ),
             ),
           ),
@@ -4515,7 +4209,7 @@ class _VisitActionSheetState extends State<VisitActionSheet> {
       try{final documents=widget.repository.documentService;
         final kind=widget.visit.entryKind=='loaded'?'DEPOSE':'PRISE';
         await documents.finalizeLatest(widget.visit.id,kind);
-      }catch(_){/* Retry in Bons. */}},
+      }catch(_){/* The transaction is recorded; historical reprinting is disabled. */}},
       widget.visit.entryKind=='loaded'?'Restitution validée.':'Livraison validée.');
   }
   Future<void> forcePickup() async {
@@ -4536,7 +4230,7 @@ class _VisitActionSheetState extends State<VisitActionSheet> {
         ContainerNumber.normalize(container.text),reason.text.trim());
       try{final documents=widget.repository.documentService;
         await documents.finalizeLatest(widget.visit.id,'PRISE');}
-      catch(_){/* Retry in Bons. */}
+      catch(_){/* The transaction is recorded; historical reprinting is disabled. */}
     },'Prise forcée tracée pour rapprochement externe.');
   }
   Future<void> exitTruck() async {
@@ -4547,7 +4241,7 @@ class _VisitActionSheetState extends State<VisitActionSheet> {
       try {
         final documents=widget.repository.documentService;
         outcome=await documents.finalizeLatest(widget.visit.id,'SORTIE');
-      } catch(_) {/* Retry in Bons. */}
+      } catch(_) {/* The transaction is recorded; historical reprinting is disabled. */}
       if(!mounted)return;
       message(context,'Sortie confirmée.');
       Navigator.pop(context, outcome);
@@ -4663,7 +4357,7 @@ class _DataScreenState extends State<DataScreen> {
     title:Text(group.reference.isEmpty?'Sans ordre client':'Ordre ${group.reference}'),
     subtitle:Text('${group.clientName??group.clientId??'Client non renseigné'}\n'
       '${group.transactions.length} visite(s) · ${group.containerCount} conteneur(s) identifié(s) · ${group.bookings.length} booking(s)\n'
-      '${group.inside} au parc · ${group.exited} sorti(s) · ${group.canceled} annulé(s)'),
+      '${group.inside} visite(s) en cours · ${group.exited} sorti(s) · ${group.canceled} annulé(s)'),
     children:[for(final booking in group.bookings)ExpansionTile(
       key:PageStorageKey(('booking',group.clientId,group.reference,booking.armateur,booking.reference)),
       title:Text('${booking.armateur} · ${booking.reference.isEmpty?'Sans booking enregistré':'Booking ${booking.reference}'}'),
@@ -4727,9 +4421,9 @@ class _DataScreenState extends State<DataScreen> {
           ])])),
       ]);
     }),
-    const SizedBox(height:18),Text('Conteneurs présents au yard',style:Theme.of(context).textTheme.titleLarge),
+    const SizedBox(height:18),Text('Stock des conteneurs restitués',style:Theme.of(context).textTheme.titleLarge),
     ListTile(leading:const Icon(Icons.table_chart),title:const Text('Rapport Freepool'),
-      subtitle:const Text('Stock fin de journée ou présence; export Excel'),
+      subtitle:const Text('Restitutions validées : stock fin de journée ou présence; export Excel'),
       trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.push(context,
         MaterialPageRoute(builder:(_)=>FreepoolScreen(repository:widget.repository)))),
     FutureBuilder<List<Map<String,dynamic>>>(future:widget.repository.stock(),builder:(c,s)=>
@@ -4746,24 +4440,51 @@ class FreepoolScreen extends StatefulWidget {
   @override State<FreepoolScreen> createState()=>_FreepoolScreenState();
 }
 class _FreepoolScreenState extends State<FreepoolScreen> {
-  late FreepoolExport report;
-  DateTime day=DateTime.now();bool anyTime=false,busy=false;
-  List<Map<String,dynamic>>? rows;String? error;
-  @override void initState(){super.initState();report=FreepoolExport.repository(widget.repository);load();}
+  late final FreepoolExport report;
+  final operatorSearch=TextEditingController();
+  DateTime day=DateTime.now();
+  bool anyTime=false,busy=false;
+  int loadVersion=0;
+  String? selectedOperator,error;
+  List<Map<String,dynamic>>? rows;
+  Map<String,String> operatorNames={};
+  @override void initState(){super.initState();report=FreepoolExport.repository(widget.repository);operatorSearch.addListener(operatorEdited);load();}
+  void operatorEdited(){final code=selectedOperator;if(code!=null&&operatorSearch.text!=operatorLabel(code))setState(()=>selectedOperator=null);}
+  @override void dispose(){operatorSearch.removeListener(operatorEdited);operatorSearch.dispose();super.dispose();}
   Future<void> load() async {
-    setState((){busy=true;error=null;});
-    try{final values=await report.rows(day,anyTime:anyTime);
-      if(mounted)setState(()=>rows=values);
-    }catch(e){if(mounted)setState(()=>error='$e');}
-    finally{if(mounted)setState(()=>busy=false);}
+    final version=++loadVersion;
+    final snapshotDay=day;
+    final snapshotMode=anyTime;
+    setState((){busy=true;error=null;rows=null;});
+    final names=widget.repository.operators().catchError((Object _)=><OperatorRecord>[]);
+    try{
+      final values=await report.rows(snapshotDay,anyTime:snapshotMode);
+      final operators=await names;
+      if(mounted&&version==loadVersion){
+        setState((){rows=values;operatorNames={for(final operator in operators)operator.id:operator.name};});
+      }
+    }catch(e){if(mounted&&version==loadVersion)setState(()=>error='$e');}
+    finally{if(mounted&&version==loadVersion)setState(()=>busy=false);}
   }
+  String operatorLabel(String code)=>operatorNames[code]==null||operatorNames[code]==code
+      ?code:'$code · ${operatorNames[code]}';
   @override Widget build(BuildContext context){
-    final totals=report.summary(rows??[]);
+    final values=rows??<Map<String,dynamic>>[];
+    final code=selectedOperator;
+    final selected=code==null?<Map<String,dynamic>>[]:report.selectRows(values,operatorId:code);
+    final totals=report.summary(selected);
     final sum=totals.values.fold<double>(0,(v,n)=>v+n.toDouble());
-    return Scaffold(appBar:AppBar(title:const Text('Rapport Freepool')),
+    final groups=report.byOperator(selected);
+    if(selectedOperator!=null&&groups.isEmpty&&rows!=null)groups[selectedOperator!]=[];
+    final codeSet={...operatorNames.keys,...values.map(FreepoolExport.operatorCode)};
+    if(selectedOperator case final code?){codeSet.add(code);}
+    final codes=codeSet.toList()..sort();
+    return Scaffold(appBar:AppBar(title:const Text('Rapport Freepool par armateur'),
+      actions:[IconButton(tooltip:'Actualiser',onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),
       body:ListView(padding:const EdgeInsets.all(16),children:[
         const Card(child:Padding(padding:EdgeInsets.all(14),child:Text(
           'Les chiffres couvrent les mouvements enregistrés dans cette application. '
+          'Le stock commence dès l’entrée de restitution validée avec son bon de décharge. '
           'Sans import d’inventaire d’ouverture, les jours historiques sont incomplets.'))),
         Row(children:[OutlinedButton.icon(onPressed:()async{
           final picked=await showDatePicker(context:context,initialDate:day,
@@ -4773,24 +4494,53 @@ class _FreepoolScreenState extends State<FreepoolScreen> {
           const SizedBox(width:12),Expanded(child:SwitchListTile(title:const Text('Présent à un moment'),
             value:anyTime,onChanged:(v){setState(()=>anyTime=v);load();})),
         ]),
+        const SizedBox(height:16),
+        DropdownMenu<String>(
+          key:const ValueKey('freepool-operator-filter'),
+          controller:operatorSearch,enabled:!busy,initialSelection:selectedOperator,
+          expandedInsets:EdgeInsets.zero,menuHeight:300,
+          enableFilter:true,enableSearch:true,requestFocusOnTap:true,
+          label:const Text('Armateur *'),hintText:'Choisir un armateur',
+          dropdownMenuEntries:[
+            for(final code in codes)DropdownMenuEntry(value:code,label:operatorLabel(code)),
+          ],
+          onSelected:(value)=>setState(()=>selectedOperator=value==null||value.isEmpty?null:value),
+        ),
+        const SizedBox(height:12),
         if(busy)const LinearProgressIndicator(),
         if(error!=null)Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
-        if(rows!=null)...[
-          Card(child:ListTile(title:Text('${rows!.length} conteneurs'),
-            subtitle:Text('Total EVP classés : ${sum.toStringAsFixed(2)}'))),
-          for(final category in FreepoolExport.categories)
-            Card(child:ListTile(title:Text(category),trailing:Text(
-              '${rows!.where((x)=>(x['category']??'UNCLASSIFIED')==category).length} · '
-              '${totals[category]!.toStringAsFixed(2)} EVP'))),
-          if(rows!.any((x)=>x['category']==null||x['evp']==null))
+        if(code==null)const Card(child:Padding(padding:EdgeInsets.all(16),
+          child:Text('Choisissez un armateur pour afficher et exporter son rapport Freepool.'))),
+        if(rows!=null&&code!=null)...[
+          Card(child:ListTile(title:Text('${selected.length} conteneurs',key:const ValueKey('freepool-total-count')),
+            subtitle:Text(FreepoolExport.missingEvp(selected)==0?'Total EVP : ${sum.toStringAsFixed(2)}':'EVP connus : ${sum.toStringAsFixed(2)} · ${FreepoolExport.missingEvp(selected)} conteneur(s) à vérifier'))),
+          if(groups.isEmpty)const Card(child:Padding(padding:EdgeInsets.all(16),
+            child:Text('Aucun conteneur en stock pour cette date.'))),
+          for(final entry in groups.entries)operatorCard(entry.key,entry.value,groups.length),
+          if(FreepoolExport.missingEvp(selected)>0)
             const ListTile(leading:Icon(Icons.warning_amber),
-              title:Text('ISO non classés : vérifier les règles avant facturation')),
-          FilledButton.icon(onPressed:busy?null:()async{
-            try{await report.share(report.workbook(rows!,day,anyTime:anyTime),day);}
-            catch(e){if(context.mounted)message(context,'Export impossible : $e');}},
-            icon:const Icon(Icons.download),label:const Text('Exporter XLSX')),
+              title:Text('ISO ou facteurs EVP manquants : le total EVP est incomplet.')),
         ],
+          FilledButton.icon(key:const ValueKey('freepool-export'),onPressed:busy||rows==null||code==null?null:()async{
+            try{await report.share(report.workbook(values,day,anyTime:anyTime,
+              operatorId:code,operatorNames:operatorNames),day,operatorId:code);}
+            catch(e){if(context.mounted)message(context,'Export impossible : $e');}},
+            icon:const Icon(Icons.download),label:Text(code==null?'Exporter XLSX':'Exporter XLSX · $code')),
       ]));
+  }
+  Widget operatorCard(String code,List<Map<String,dynamic>> values,int groupCount){
+    final totals=report.summary(values);
+    final total=totals.values.fold<double>(0,(v,n)=>v+n.toDouble());
+    return Card(key:ValueKey('freepool-operator-$code'),child:ExpansionTile(
+      key:ValueKey('freepool-group-$code-${selectedOperator??'all'}'),initiallyExpanded:selectedOperator!=null||groupCount==1,
+      leading:const Icon(Icons.inventory_2_outlined),title:Text(operatorLabel(code)),
+      subtitle:Text('${values.length} conteneurs · ${total.toStringAsFixed(2)} EVP${FreepoolExport.missingEvp(values)==0?'':' connus · ${FreepoolExport.missingEvp(values)} à vérifier'}'),
+      children:[
+        for(final category in FreepoolExport.categories)
+          ListTile(dense:true,title:Text(category),trailing:Text(
+            '${values.where((row)=>FreepoolExport.category(row)==category).length} · ${totals[category]!.toStringAsFixed(2)} EVP${FreepoolExport.missingEvp(values.where((row)=>FreepoolExport.category(row)==category).toList())==0?'':' connus · à vérifier'}')),
+      ],
+    ));
   }
 }
 
@@ -4800,113 +4550,26 @@ class BonsScreen extends StatefulWidget {
 }
 class _BonsScreenState extends State<BonsScreen> {
   late Future<List<Map<String,dynamic>>> documents;
-  late DocumentService service;
-  final preferences=SharedPreferencesAsync();
-  String preferredPrinter='';
-  @override void initState(){super.initState();service=widget.repository.documentService;refresh();loadPreference();}
-  Future<void> loadPreference() async {
-    final value=await preferences.getString('preferred_printer_name')??'';
-    if(mounted)setState(()=>preferredPrinter=value);
-  }
-  Future<void> choosePrinter() async {
-    if (kIsWeb) {
-      showDialog(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.info_outline, color: Color(0xff075a8d)),
-              SizedBox(width: 8),
-              Text('Imprimantes sur le Web'),
-            ],
-          ),
-          content: const Text(
-            'Sur un navigateur Web (Chrome, Edge), les règles de sécurité Internet empêchent un site web de scanner directement la liste des imprimantes de votre appareil.\n\n'
-            '• Pour imprimer : Cliquez sur « Imprimer » pour ouvrir la boîte de dialogue de votre navigateur où toutes vos imprimantes sont accessibles.\n\n'
-            '• Pour une détection directe des imprimantes Bluetooth/WiFi/USB sans passer par le navigateur : Utilisez l’application Android (APK).',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('Fermer'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
-    try{
-      final printers=await Printing.listPrinters();
-      if(!mounted)return;
-      final selected=await showDialog<String>(context:context,builder:(c)=>SimpleDialog(
-        title:const Text('Imprimante préférée'),children:[
-          SimpleDialogOption(onPressed:()=>Navigator.pop(c,''),child:const Text('Aucune préférence')),
-          for(final printer in printers)SimpleDialogOption(
-            onPressed:()=>Navigator.pop(c,printer.name),child:Text(printer.name)),
-        ]));
-      if(selected!=null){await preferences.setString('preferred_printer_name',selected);
-        if(mounted)setState(()=>preferredPrinter=selected);}
-    }catch(e){if(mounted)message(context,'Imprimantes indisponibles : $e');}
-  }
+  @override void initState(){super.initState();refresh();}
   void refresh()=>setState((){documents=widget.repository.documents();});
-  Future<void> action(Future<void> Function() run) async {
-    try{await run();refresh();}catch(e){if(mounted)message(context,'Bon PDF indisponible : $e');}
-  }
-  Future<void> preview(Map<String,dynamic> doc) async {
-    try{
-      final bytes=await service.prepare(doc);
-      await service.recordAction(doc,'PREVIEW_REQUESTED');
-      if(!mounted)return;
-      await Navigator.push(context,MaterialPageRoute(builder:(_)=>BonPdfScreen(
-        bytes:bytes,
-        kind:doc['kind'] as String? ?? 'TCZ',
-        visitId:doc['visit_id'] as String? ?? '',
-        autoPrint:false,
-      )));
-      refresh();
-    }catch(e){if(mounted)message(context,'Aperçu impossible : $e');}
-  }
   @override Widget build(BuildContext context)=>FutureBuilder<List<Map<String,dynamic>>>(
     future:documents,builder:(context,s){
       if(s.hasError)return Center(child:Text('Bons indisponibles : ${s.error}'));
       if(!s.hasData)return const Center(child:CircularProgressIndicator());
       return ListView(padding:const EdgeInsets.all(16),children:[
         Text('Bons',style:Theme.of(context).textTheme.headlineSmall),
-        const Text('Documents privés · le PDF est conservé dans Supabase Storage'),
-        ListTile(leading:const Icon(Icons.print),
-          title:Text(kIsWeb
-            ? 'Impression : Gérée par la boîte système du navigateur'
-            : (preferredPrinter.isEmpty?'Imprimante préférée : aucune':
-              'Imprimante préférée : $preferredPrinter')),
-          subtitle:Text(kIsWeb
-            ? 'Sur le web, choisissez votre imprimante dans la boîte d’impression Chrome/Edge.'
-            : 'Impression directe après pointage si disponible; sinon dialogue système.'),
-          trailing:Icon(kIsWeb ? Icons.info_outline : Icons.edit),
-          onTap:choosePrinter),
-        Align(alignment:Alignment.centerRight,child:IconButton(onPressed:refresh,
-          icon:const Icon(Icons.refresh),tooltip:'Actualiser')),
+        const Text('Historique des transactions. L’impression du bon est proposée uniquement lors de la validation de la transaction.'),
         const SizedBox(height:12),
-        for(final d in s.data!)Card(child:Column(children:[ListTile(
-          leading:const Icon(Icons.picture_as_pdf,color:Colors.red),
+        const ListTile(leading:Icon(Icons.lock_outline),title:Text('Réimpression indisponible'),
+          subtitle:Text('Les anciens bons ne peuvent pas être ouverts, téléchargés ou réimprimés depuis cet historique.')),
+        Align(alignment:Alignment.centerRight,child:IconButton(onPressed:refresh,icon:const Icon(Icons.refresh),tooltip:'Actualiser')),
+        if(s.data!.isEmpty)const Text('Aucun bon enregistré.'),
+        for(final d in s.data!)Card(child:ListTile(
+          leading:const Icon(Icons.receipt_long_outlined),
           title:Text('${d['kind']} · ${d['visit_id']}'),
-          subtitle:Text('${d['created_at']} · ${d['status']}'),
-          trailing:d['status']=='uploaded'?const Icon(Icons.check_circle,color:Colors.green):
-            const Icon(Icons.schedule),
-        ),Padding(padding:const EdgeInsets.fromLTRB(12,0,12,12),child:Wrap(spacing:8,children:[
-          OutlinedButton(onPressed:()=>preview(d),child:const Text('Aperçu')),
-          OutlinedButton(onPressed:()=>action(()=>service.downloadOrShare(d)),
-            child:const Text('Télécharger / partager')),
-          if(DocumentService.bridgeUrl.isNotEmpty)OutlinedButton(
-            onPressed:()=>action(()async{
-              final result=await service.archiveWithBridge(d,
-                print:DocumentService.bridgeAutoPrint);
-              if(context.mounted){message(context,
-                'Archive réseau : ${result?['archive_name']} · impression : ${result?['print_status']}');}
-            }),child:const Text('Archive réseau / relance')),
-          FilledButton.tonal(onPressed:()=>action(()=>service.printWithDialog(d,
-              printerName:preferredPrinter)),
-            child:const Text('Imprimer…')),
-        ]))])),
+          subtitle:Text('${d['created_at']} · Transaction enregistrée'),
+          trailing:const Icon(Icons.lock_outline),
+        )),
       ]);
     });
 }

@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs/promises'),path=require('node:path');
 const {Store}=require('./store.cjs'),{Source}=require('./source.cjs'),{createMailer}=require('./mailer.cjs'),{Worker}=require('./worker.cjs');
-const {ReportsError,checkJob,reportWindow}=require('./calendar.cjs');
+const {ReportsError,checkJob,reportWindow,email}=require('./calendar.cjs');
 const {reportData,workbook}=require('./workbook.cjs');
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const json=(res,status,value)=>res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}).end(JSON.stringify(value));
@@ -9,8 +9,8 @@ async function body(req){let size=0;const parts=[];for await(const chunk of req)
  try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(parts)));}catch{throw new ReportsError('invalid_json',400);}}
 function createReports({directory,webRoot,log=()=>{},store=new Store(directory,{webRoot}),source=process.env.POINTAGE_BACKEND==='sqlserver'?new (require('./sql-source.cjs').SqlSource)():new Source(),mailer=createMailer()}={}){
  const worker=new Worker(store,source,mailer,log);
- const ready=()=>({source:source.configured,smtp:!!store.smtp().host,smtp_driver:mailer.available});
- let previews=0;
+ const ready=()=>({source:source.configured,smtp:!!store.smtp().host,smtp_driver:mailer.available,smtp_transport:mailer.transport??'nodemailer'});
+ let previews=0,testSending=false,lastTest=0;
  return {worker,store,start:()=>worker.start(),stop:()=>worker.stop(),
   async handle(req,res){
    const route=new URL(req.url,'http://runtime.invalid').pathname;if(route!=='/api/reports'&&!route.startsWith('/api/reports/'))return false;
@@ -24,12 +24,31 @@ function createReports({directory,webRoot,log=()=>{},store=new Store(directory,{
     if(method==='POST'&&route==='/api/reports/smtp/verify'){
      if(!store.smtp().host)throw new ReportsError('smtp_not_configured');await mailer.verify(store.smtp(true));store.audit(actor,'SMTP_VERIFIED','smtp');json(res,200,{ok:true});return true;
     }
+    if(method==='POST'&&route==='/api/reports/smtp/test'){
+     if(!store.smtp().host)throw new ReportsError('smtp_not_configured');
+     if(!mailer.available)throw new ReportsError('smtp_driver_unavailable',503);
+     const input=await body(req);
+     if(!input||Object.keys(input).some(k=>k!=='recipient')||!email(input.recipient))throw new ReportsError('invalid_recipients');
+     if(testSending||Date.now()-lastTest<60000)throw new ReportsError('smtp_test_rate_limited',429);
+     const id=require('node:crypto').randomUUID(),now=new Date().toISOString();
+     testSending=true;lastTest=Date.now();store.audit(actor,'SMTP_TEST_REQUESTED',id);
+     try{
+      const attachment=require('./xlsx.cjs').xlsx([{name:'Test SMTP',headers:['Paramètre','Valeur'],rows:[['Objet','Test de connexion e-mail Zenata'],['Date UTC',now],['Données métier','Aucune : classeur de test uniquement']]}]);
+      const result=await mailer.send(store.smtp(true),{recipients:[input.recipient],name:'Test SMTP — pièce jointe Excel',id,scheduledAt:now,window:{from:now,to:now},attachment});
+      store.audit(actor,result.accepted===1&&!result.rejected?'SMTP_TEST_ACCEPTED':'SMTP_TEST_PARTIAL',id);json(res,200,result);
+     }catch(error){store.audit(actor,error.deliveryUncertain!==false?'SMTP_TEST_UNKNOWN':'SMTP_TEST_FAILED',id);throw error;}
+     finally{testSending=false;}return true;
+    }
     if(method==='POST'&&route==='/api/reports/jobs'){
      const input=await body(req);if(!input||Object.keys(input).some(k=>!['job','version'].includes(k)))throw new ReportsError('invalid_job');
      json(res,201,store.saveJob(null,input.job,input.version,actor,worker.ready()));return true;
     }
     const jobMatch=route.match(/^\/api\/reports\/jobs\/([^/]+)(\/run)?$/);
     if(jobMatch&&uuid.test(jobMatch[1])){
+     if(method==='DELETE'&&!jobMatch[2]){
+      const input=await body(req);if(!input||Object.keys(input).some(k=>k!=='version'))throw new ReportsError('invalid_version');
+      json(res,200,store.deleteJob(jobMatch[1],input.version,actor));return true;
+     }
      if(method==='PUT'&&!jobMatch[2]){const input=await body(req);json(res,200,store.saveJob(jobMatch[1],input.job,input.version,actor,worker.ready()));return true;}
      if(method==='POST'&&jobMatch[2]){if(!worker.ready())throw new ReportsError('configuration_required');const id=store.runNow(jobMatch[1],actor);json(res,202,{id});worker.tick().catch(()=>log('report_failed',{code:'scheduler_error'}));return true;}
     }
@@ -45,8 +64,7 @@ function createReports({directory,webRoot,log=()=>{},store=new Store(directory,{
      const id=runMatch[1];
      if(method==='POST'&&runMatch[2]==='retry'){
       if(!worker.ready())throw new ReportsError('configuration_required');
-      const result=store.db.prepare("UPDATE runs SET state='queued',finished_at=NULL,error_code=NULL,owner=NULL WHERE id=? AND state='failed'").run(id);
-      if(!result.changes)throw new ReportsError('retry_not_allowed',409);store.audit(actor,'RUN_RETRIED',id);json(res,202,{id});return true;
+      json(res,202,store.retryRun(id,actor));return true;
      }
      if(method==='GET'&&runMatch[2]==='download'){
       if(!store.artifact(id))throw new ReportsError('not_found',404);

@@ -1,0 +1,20 @@
+{
+  "version": "zenata-ops-iso-20261127-v2",
+  "source": "Liste operations et confirmation utilisateur du 27/11/2026. Les formats physiques de 45 pieds comptent comme 40 pieds / 2 EVP dans les rapports Zenata.",
+  "codes": ["45G1", "22G1", "55G1", "45R1", "L5G1", "22R1", "22P3", "45P3", "42P3", "22U1", "45U1", "42U1", "22K2"],
+  "equipment": [
+    {"code":"45G1","type":"DV","length_feet":40,"report_size_feet":40,"category":"40 DV HC"},
+    {"code":"22G1","type":"DV","length_feet":20,"report_size_feet":20,"category":"20 DV"},
+    {"code":"55G1","type":"DV","length_feet":45,"report_size_feet":40,"category":"40 DV HC"},
+    {"code":"45R1","type":"RE","length_feet":40,"report_size_feet":40,"category":"FRIGO 40"},
+    {"code":"L5G1","type":"DV","length_feet":45,"report_size_feet":40,"category":"40 DV HC"},
+    {"code":"22R1","type":"RE","length_feet":20,"report_size_feet":20,"category":"FRIGO 20"},
+    {"code":"22P3","type":"CF","length_feet":20,"report_size_feet":20,"category":"OT&FL&HP&CT"},
+    {"code":"45P3","type":"CF","length_feet":40,"report_size_feet":40,"category":"OT&FL&HP&CT"},
+    {"code":"42P3","type":"CF","length_feet":40,"report_size_feet":40,"category":"OT&FL&HP&CT"},
+    {"code":"22U1","type":"OT","length_feet":20,"report_size_feet":20,"category":"OT&FL&HP&CT"},
+    {"code":"45U1","type":"OT","length_feet":40,"report_size_feet":40,"category":"OT&FL&HP&CT"},
+    {"code":"42U1","type":"OT","length_feet":40,"report_size_feet":40,"category":"OT&FL&HP&CT"},
+    {"code":"22K2","type":"TK","length_feet":20,"report_size_feet":20,"category":"OT&FL&HP&CT"}
+  ]
+}
