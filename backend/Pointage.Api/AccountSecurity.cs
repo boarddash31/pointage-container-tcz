@@ -15,6 +15,7 @@ public sealed record ChangePasswordInput(string CurrentPassword, string NewPassw
 public sealed record CreateAccountInput(string Username, string Password, string DisplayName, string[] Roles, Guid? ExistingProfileId);
 public sealed record UpdateAccountInput(int ExpectedVersion, bool? Active, string[] Roles);
 public sealed record ResetPasswordInput(int ExpectedVersion, string Password);
+public sealed record DeleteAccountInput(int ExpectedVersion);
 public sealed class PasswordChangeRequiredException : Exception { }
 
 public static partial class AccountRules
@@ -27,7 +28,7 @@ public static partial class AccountRules
     public static bool Password(string? value) => value is { Length: >= 12 and <= 128 } && !string.IsNullOrWhiteSpace(value);
     public static bool Roles(string[]? roles) => roles is { Length: >= 1 and <= 5 } &&
         roles.Distinct(StringComparer.Ordinal).Count() == roles.Length &&
-        roles.All(r => r is "admin" or "gate" or "entree" or "engin" or "sortie" or "viewer");
+        roles.All(r => r is "admin" or "gate" or "entree" or "sortie" or "viewer");
     // Keep the existing database permission names, but expose one logical Gate profile.
     public static string[] StoredRoles(string[] roles)=>roles.SelectMany(r=>r is "gate" or "entree" or "sortie"?new[]{"entree","sortie"}:new[]{r}).Distinct(StringComparer.Ordinal).ToArray();
     public static string Normalize(string username) => username.ToUpperInvariant();

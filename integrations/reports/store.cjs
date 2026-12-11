@@ -33,7 +33,8 @@ class Store{
   if(input.security==='relay'&&(input.username||input.password))fail('smtp_auth_requires_tls');
   return this.transaction(()=>{const old=this.db.prepare('SELECT * FROM config WHERE id=1').get();if((old?.version??0)!==input.version)fail('version_conflict',409);
    const previous=old?JSON.parse(old.payload):{};
-   const secret=input.security==='relay'||input.clear_password?'':input.password?this.encrypt(input.password):previous.password_cipher??'';
+   const sameIdentity=previous.host===input.host&&previous.port===input.port&&previous.username===input.username&&previous.security===input.security;
+   const secret=input.security==='relay'||input.clear_password?'':input.password?this.encrypt(input.password):sameIdentity?previous.password_cipher??'':'';
    if(input.username&&!secret)fail('smtp_password_required');
    const c={host:input.host,port:input.port,from:input.from,security:input.security,username:input.username,has_password:!!secret,password_cipher:secret};
    this.db.prepare('INSERT INTO config VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,payload=excluded.payload,actor=excluded.actor,changed_at=excluded.changed_at').run(input.version+1,JSON.stringify(c),actor,new Date().toISOString());

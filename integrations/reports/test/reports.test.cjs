@@ -57,6 +57,19 @@ test('SMTP secret encryption, version conflicts and persistence',t=>{
  assert.throws(()=>s.saveSmtp({...settings,password:'',clear_password:false,version:0},'admin'),/version_conflict/);
  const saved=s.saveJob(null,job(),0,'admin',false);const second=new Store(s.directory);assert.equal(second.job(saved.id).name,'Rapport test');assert.equal(second.smtp(true).password,'TEST-SECRET-ONLY');second.close();
 });
+test('SMTP identity change requires its own password and keeps jobs and recipient lists intact',t=>{
+ const s=store(t),old={version:0,host:'172.17.18.43',port:25,from:'e-services@marsamaroc.co.ma',security:'starttls',username:'old-account',password:'SYNTHETIC-OLD-PASSWORD',clear_password:false};
+ s.saveSmtp(old,'admin');const saved=s.saveJob(null,job(),0,'admin',true);
+ const next={...old,version:1,host:'172.17.18.57',from:'ZENATA_MACAS_EMPTY@marsamaroc.co.ma',username:'Intra\\ZEN_MCS_EMPTY',password:''};
+ assert.throws(()=>s.saveSmtp(next,'admin'),/smtp_password_required/);
+ assert.equal(s.smtp().host,old.host);assert.equal(s.smtp().version,1);assert.equal(s.smtp(true).password,old.password);
+ s.saveSmtp({...next,password:'SYNTHETIC-SMS-PASSWORD'},'admin');
+ assert.equal(s.smtp().host,next.host);assert.equal(s.smtp().username,next.username);assert.equal(s.smtp(true).password,'SYNTHETIC-SMS-PASSWORD');
+ assert.ok(!JSON.stringify(s.smtp()).includes('SYNTHETIC-SMS'));assert.ok(!s.db.prepare('SELECT payload FROM config').get().payload.includes('SYNTHETIC-SMS'));
+ s.saveSmtp({...next,version:2},'admin');assert.equal(s.smtp(true).password,'SYNTHETIC-SMS-PASSWORD');
+ assert.deepEqual(s.job(saved.id).recipients,saved.recipients);assert.equal(s.job(saved.id).version,saved.version);
+});
+
 test('durable slots, single worker claim, pause cancels extraction, uncertain delivery recovery',t=>{
  const s=store(t),j=s.saveJob(null,{...job(),enabled:true},0,'admin',true);
  s.db.prepare('UPDATE jobs SET next_due=? WHERE id=?').run('2026-11-20T07:00:00.000Z',j.id);

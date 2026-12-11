@@ -3,6 +3,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../domain/terminal_slip.dart';
+import '../domain/terminal_branding.dart';
 
 class TerminalSlipPdf {
   static Future<Uint8List> build(TerminalSlip slip)async{
@@ -13,7 +14,7 @@ class TerminalSlipPdf {
     pdf.addPage(pw.Page(pageFormat:PdfPageFormat.a5,margin:const pw.EdgeInsets.fromLTRB(18,25,18,18),build:(_)=>
       pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
         pw.Padding(padding:const pw.EdgeInsets.only(left:8),child:pw.Align(alignment:pw.Alignment.centerLeft,child:
-          pw.Image(logo,width:92,height:54,fit:pw.BoxFit.contain))),
+          pw.Image(logo,width:TerminalBranding.logoWidth,height:TerminalBranding.logoHeight,fit:pw.BoxFit.contain))),
         pw.SizedBox(height:15),pw.Center(child:text(slip.title,size:14)),pw.SizedBox(height:15),
         pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[text('A Check'),text(slip.date),text('Instr .Camion')]),
         pw.SizedBox(height:12),pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[

@@ -8,4 +8,9 @@ if errorlevel 1 (
  echo Configurer JAVA_HOME vers cette installation si Java n'est pas trouve.
  exit /b 1
 )
+if /I "%~1"=="configure" exit /b 0
+if exist "%~dp0..\..\_interne\preparer-jms.cjs" (
+ "%~dp0..\..\_interne\node.exe" "%~dp0..\..\_interne\preparer-jms.cjs" "%~dp0..\.." >nul
+ if errorlevel 1 exit /b 1
+)
 exit /b 0

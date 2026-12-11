@@ -1,6 +1,7 @@
 'use strict';
 const {xlsx}=require('./xlsx.cjs');
 const {ReportsError,reportLayout}=require('./calendar.cjs');
+const template=require('./freepool-template.json');
 function reportData(raw,window,clientIds=[],lineId=''){
  const names=new Map(raw.clients.map(c=>[c.id,c.name])),wanted=new Set(clientIds),inside=id=>!wanted.size||wanted.has(id);
  const client=id=>id?(names.get(id)||id):'Sans client attribué';
@@ -27,7 +28,7 @@ function reportData(raw,window,clientIds=[],lineId=''){
   if(!Number.isFinite(Date.parse(row.arrived_at))||(row.departed_at&&!Number.isFinite(Date.parse(row.departed_at))))throw new ReportsError('invalid_stock_date');
   if(Date.parse(row.arrived_at)>=Date.parse(window.to)||(row.departed_at&&Date.parse(row.departed_at)<Date.parse(window.to)))continue;
   if(containers.has(row.container_number))throw new ReportsError('overlapping_stock');containers.add(row.container_number);
-  stock.push({clientId:row.client_id??null,client:client(row.client_id),container:row.container_number,iso:row.iso_code,line:row.armateur_id,time:row.arrived_at,position:row.position??''});
+  stock.push({clientId:row.client_id??null,client:client(row.client_id),container:row.container_number,iso:row.iso_code,line:row.armateur_id,time:row.arrived_at,position:row.position??'',size:row.report_size_feet??row.size_feet??row.length_feet,type_code:row.type_code});
  }
  const groups=new Map();for(const [key,rows] of [['entries',entries],['exits',exits],['stock',stock]])for(const row of rows){
   const id=row.clientId??'unassigned';if(!groups.has(id))groups.set(id,{clientId:row.clientId??null,client:row.client,entries:0,exits:0,stock:0});groups.get(id)[key]++;
@@ -41,13 +42,23 @@ const stockCategories=['20 DV','40 DV ST','40 DV HC','45 DV','FRIGO 20','FRIGO 4
 function stockClassification(data,window){
  const day=require('./calendar.cjs').dateAt(Date.parse(window.to)-1,'Africa/Casablanca');
  const latest=(rules,predicate)=>rules.filter(r=>predicate(r)&&r.effective_from<=day).sort((a,b)=>b.effective_from.localeCompare(a.effective_from))[0];
- const factors=new Map([20,40,45].map(size=>[size,latest(data.evpRules,r=>r.size_feet===size)?.factor]));
+ const factors=new Map([20,40,45].map(size=>[size,latest(data.evpRules,r=>r.size_feet===size)?.factor??template.fallbackEvp[size]]));
  const rows=data.stock.map(row=>{
-  const rule=latest(data.isoRules,r=>r.iso_code===row.iso);
+  const iso=String(row.iso??'').trim().toUpperCase(),valid=/^[A-Z0-9]{4}$/.test(iso);
+  const rule=latest(data.isoRules,r=>r.iso_code===iso);
   const known=stockCategories.includes(rule?.category)&&rule.category!=='NON CLASSES';
-  const factor=known?factors.get(rule.size_feet):undefined;
+  const rawSize=rule?.size_feet??row.size??(valid?template.lengthCodes[iso[0]]:undefined);
+  const size=[20,40,45].includes(rawSize)?rawSize===45&&rule?.category!=='45 DV'?40:rawSize:undefined;
+  const type=rule?.type_code??row.type_code??(valid?template.typeCodes[iso[2]]:undefined);
+  let category=known?rule.category:'NON CLASSES';
+  if(!known&&size){
+   if(type==='DV')category=size===20?'20 DV':valid&&iso[1]==='2'?'40 DV ST':'40 DV HC';
+   else if(type==='RE')category=size===20?'FRIGO 20':'FRIGO 40';
+   else if(['OT','CF','TK','CT'].includes(type))category='OT&FL&HP&CT';
+  }
+  const factor=factors.get(size);
   if(factor!==undefined&&(!Number.isFinite(Number(factor))||Number(factor)<=0))throw new ReportsError('invalid_evp_rule');
-  return {...row,category:known?rule.category:'NON CLASSES',size:rule?.size_feet??'',type_code:rule?.type_code,evp:factor===undefined?null:Number(factor)};
+  return {...row,category,size:size??'',type_code:type,evp:factor===undefined?null:Number(factor)};
  });
  return {rows,factors};
 }
@@ -58,7 +69,7 @@ async function workbook(data,window,name,layout='standard'){
  if(reportLayout(data.lineId,layout)==='shift_client')return require('./client-freepool.cjs').clientFreepool(classified,factors,data.lineId,window);
  sheet('RECAP',['STOCK DES CONTENEURS VIDES','Quantité','EVP connus','EVP à vérifier'],[
   ['Armateur',data.lineId||'Tous les armateurs','',''],['Fin du shift / période',local(window.to),'',''],
-  ...stockCategories.map(c=>{const rows=classified.filter(r=>r.category===c);return [c,rows.length,rows.reduce((s,r)=>s+(r.evp??0),0),rows.filter(r=>r.evp===null).length];}),
+  ...stockCategories.map(c=>{const rows=classified.filter(r=>r.category===c);return [c==='NON CLASSES'?'Autres conteneurs':c,rows.length,rows.reduce((s,r)=>s+(r.evp??0),0),rows.filter(r=>r.evp===null).length];}),
   ['TOTAL',classified.length,classified.reduce((s,r)=>s+(r.evp??0),0),classified.filter(r=>r.evp===null).length],
  ],{widths:[35,28,18,20],totalRows:[stockCategories.length+3]});
  sheet('Synthèse',['Client','Entrées conteneurs Gate IN','Sorties conteneurs Gate OUT','Stock parc en fin de période','EVP stock connus','Conteneurs EVP à vérifier'],data.groups.map(r=>{

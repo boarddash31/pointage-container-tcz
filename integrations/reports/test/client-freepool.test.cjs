@@ -29,8 +29,8 @@ test('renderer isolates an armateur itself, sorts arrivals and reports custom/mi
  {container:'FOREIGN',line:'CMA',iso:'22G1',time:'2026-11-24T08:00:00Z',category:'20 DV',size:20,evp:1}];
  const bytes=clientFreepool(rows,new Map([[40,2.5]]),'MSC',window),book=sheets(bytes),recap=book.get('RECAP');
  assert.equal(value(book.get('40 DV HC'),'A2'),'EARLY');assert.equal(value(book.get('40 DV HC'),'H3'),'11:12:30');
- assert.equal(value(recap,'L3'),'EVP connus');assert.equal(value(recap,'L4'),'2.5');assert.equal(value(recap,'M4'),'1');assert.match(value(recap,'A5'),/^2 conteneur/);
- assert.equal(value(book.get('NON CLASSES'),'D2'),'');assert.ok(!bytes.includes(Buffer.from('FOREIGN')));
+ assert.equal(value(recap,'L3'),'EVP connus');assert.equal(value(recap,'L4'),'2.5');assert.ok(!recap.includes('r="M4"'));assert.match(value(recap,'A5'),/^2 conteneur/);
+ assert.equal(value(book.get('AUTRES CONTENEURS'),'D2'),'');assert.ok(!bytes.includes(Buffer.from('FOREIGN')));
  assert.throws(()=>clientFreepool([],new Map(),' ',window),/dedicated_line_required/);
  if(process.env.FREEPOOL_FIXTURE_DIR)fs.writeFileSync(path.join(process.env.FREEPOOL_FIXTURE_DIR,'automatic-unknown-equipment.xlsx'),bytes);
 });

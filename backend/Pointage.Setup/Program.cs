@@ -111,7 +111,7 @@ internal static class Setup
             if(!await reader.ReadAsync()||reader.GetString(0)!="toszps"||!string.Equals(reader.GetString(1),"PRD-DB-ZENATA",StringComparison.OrdinalIgnoreCase)||!string.Equals(reader.GetString(2),"MMSQL01",StringComparison.OrdinalIgnoreCase)||reader.GetInt32(3)!=6)throw new InvalidDataException("Expected production schema6.");
         }
         if(args[0] is "--initialize-catalog" or "--apply-ops-patch" or "--apply-report-receipts-patch"){
-            var names=args[0]=="--initialize-catalog"?new[]{"17_INITIALISER_ARMATEURS_DBEAVER.sql"}:args[0]=="--apply-ops-patch"?new[]{"18_AJUSTEMENTS_OPS_DBEAVER.sql"}:new[]{"20_RAPPORTS_RESTITUTION_AUTOMATIQUE.sql","21_INITIALISER_REGLES_FREEPOOL.sql","23_CORRIGER_SOURCE_RAPPORTS.sql","24_CONTROLER_RESTITUTION_NAVIS.sql","25_CONTROLER_ORDRES_ISO_ECHEANCE.sql","26_POLITIQUE_ORDRES_OPS.sql","27_AGENT_GATE_SAISIE_DIRECTE.sql"};
+            var names=args[0]=="--initialize-catalog"?new[]{"17_INITIALISER_ARMATEURS_DBEAVER.sql"}:args[0]=="--apply-ops-patch"?new[]{"18_AJUSTEMENTS_OPS_DBEAVER.sql"}:new[]{"20_RAPPORTS_RESTITUTION_AUTOMATIQUE.sql","21_INITIALISER_REGLES_FREEPOOL.sql","23_CORRIGER_SOURCE_RAPPORTS.sql","24_CONTROLER_RESTITUTION_NAVIS.sql","25_CONTROLER_ORDRES_ISO_ECHEANCE.sql","26_POLITIQUE_ORDRES_OPS.sql","27_AGENT_GATE_SAISIE_DIRECTE.sql","28_AJUSTEMENTS_OPS.sql"};
             foreach(var name in names){
                 var script=await File.ReadAllTextAsync(Path.Combine(root,"SQL",name));
                 await using var initialize=new SqlCommand(script,connection){CommandTimeout=120};

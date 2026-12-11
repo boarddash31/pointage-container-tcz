@@ -4,6 +4,24 @@ import 'package:pointage_container/data/freepool_export.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
+  test('missing categories use known lengths in EVP and retain all containers without a non-classified column',(){
+    final report=FreepoolExport(SupabaseClient('https://example.supabase.co','publishable-test-key'));
+    final codes=['22G1','45G1','55G1','L5G1','45R1','22ZZ','????'];
+    final rows=[for(final code in codes)<String,dynamic>{
+      'container_number':'FALLBACK-$code','armateur_id':'MSC','iso_code':code,
+      'arrived_at':'2026-12-11T08:00:00Z',
+    }];
+    expect(rows.map(FreepoolExport.knownEvp),[1,2,2,2,2,1,null]);
+    expect(rows.map(FreepoolExport.category),['20 DV','40 DV HC','40 DV HC','40 DV HC','FRIGO 40','UNCLASSIFIED','UNCLASSIFIED']);
+    final book=Excel.decodeBytes(report.workbook(rows,DateTime(2026,12,11),operatorId:'MSC'));
+    expect(book['RECAP'].maxColumns,12);
+    expect(book['RECAP'].cell(CellIndex.indexByString('K4')).value.toString(),'7');
+    expect(book['RECAP'].cell(CellIndex.indexByString('L4')).value.toString(),'10');
+    expect(book['AUTRES CONTENEURS'].maxRows,3);
+    expect(book['RECAP'].cell(CellIndex.indexByString('A5')).value.toString(),contains('1 conteneur(s)'));
+    expect(book.tables.keys,isNot(contains('NON CLASSES')));
+    expect(FreepoolExport.knownEvp({...rows.first,'evp':0}),isNull);
+  });
   test('a new ISO uses its registered type in the manual workbook',(){
     final report=FreepoolExport(SupabaseClient('https://example.supabase.co','publishable-test-key'));
     final book=Excel.decodeBytes(report.workbook([{'container_number':'FIXTURE-H1','armateur_id':'MSC','iso_code':'45H1',

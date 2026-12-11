@@ -95,7 +95,8 @@ List<int> _clientFreepoolWorkbook(
         row['container_number'],
         operatorId,
         iso,
-        row['type_code'] ?? (validIso ? FreepoolTemplate.typeCodes[iso[2]] ?? '' : ''),
+        row['type_code'] ??
+            (validIso ? FreepoolTemplate.typeCodes[iso[2]] ?? '' : ''),
         FreepoolExport.sizeFeet(row) ??
             (validIso ? FreepoolTemplate.lengthCodes[iso[0]] : null) ??
             '',
@@ -110,7 +111,7 @@ List<int> _clientFreepoolWorkbook(
     }
   }
   final recap = book['RECAP'];
-  final width = unknown.isEmpty ? 12 : 13;
+  const width = 12;
   for (var c = 0; c < width; c++) {
     recap.setColumnWidth(
       c,
@@ -170,10 +171,6 @@ List<int> _clientFreepoolWorkbook(
     rows.fold<num>(0, (sum, row) => sum + (FreepoolExport.knownEvp(row) ?? 0)),
     total,
   );
-  if (unknown.isNotEmpty) {
-    write(recap, 2, 12, 'NON CLASSES', header);
-    write(recap, 3, 12, unknown.length, total);
-  }
   final note = CellStyle(
     fontFamily: 'Calibri',
     fontSize: 11,
@@ -214,20 +211,13 @@ List<int> _clientFreepoolWorkbook(
     note,
   );
   for (final merge in FreepoolTemplate.recapMerges) {
-    final range =
-        merge.endsWith('L1') || merge.endsWith('L6') || merge.endsWith('L7')
-        ? merge.replaceFirst('L', unknown.isEmpty ? 'L' : 'M')
-        : merge;
-    final cells = range.split(':');
+    final cells = merge.split(':');
     recap.merge(
       CellIndex.indexByString(cells[0]),
       CellIndex.indexByString(cells[1]),
     );
   }
-  recap.merge(
-    CellIndex.indexByString('A5'),
-    CellIndex.indexByString(unknown.isEmpty ? 'L5' : 'M5'),
-  );
+  recap.merge(CellIndex.indexByString('A5'), CellIndex.indexByString('L5'));
   recap.setRowHeight(0, 28);
   recap.setRowHeight(2, 34);
   recap.setRowHeight(3, 24);

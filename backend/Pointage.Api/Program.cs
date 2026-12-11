@@ -104,6 +104,9 @@ app.UseExceptionHandler(errors => errors.Run(async context => {
         SqlException e when e.Number==51252 => (403,"deadline_edit_disabled"),
         SqlException e when e.Number==51260 => (400,"invalid_reference"),
         SqlException e when e.Number==51261 => (409,"reference_exists"),
+        SqlException e when e.Number==51300 => (409,"account_delete_self"),
+        SqlException e when e.Number==51301 => (409,"account_delete_last_admin"),
+        SqlException e when e.Number==51302 => (409,"account_deleted"),
         SqlException e when e.Number is 51004 or 547 or 515 or 245 or 8169 => (400, "invalid_operation"),
         SqlException => (503, "database_unavailable"),
         _ => (500, "unexpected_error")

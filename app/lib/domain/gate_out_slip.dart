@@ -123,6 +123,7 @@ class GateOutSlip {
       plate: text(v['plate']),
       cin: text(v['driver_cin']),
       agent: first([
+        context['agent_username'],
         snapshot['agent_name'],
         context['agent_name'],
         document['agent_name'],

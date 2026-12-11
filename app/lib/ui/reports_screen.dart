@@ -105,6 +105,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         IconButton(onPressed: busy ? null : load, tooltip: 'Actualiser', icon: const Icon(Icons.refresh)),
       ]),
       if (busy) const LinearProgressIndicator(),
+      if ((state!['smtp'] as Map)['host']=='172.17.18.43')
+        const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('Nouvelle boîte Zenata : ouvrez Configuration e-mail, saisissez le mot de passe reçu par SMS puis enregistrez pour activer la nouvelle adresse expéditrice.')),
       if (!ready) Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Text([
         if (r['smtp'] != true) 'Renseigner le relais SMTP dans Configuration e-mail.',
         if (r['source'] != true) 'IT : configurer la clé de lecture serveur pour les exécutions en arrière-plan.',
@@ -267,16 +269,26 @@ class _SmtpDialogState extends State<_SmtpDialog> {
   final password = TextEditingController();
   late String security = widget.value['security'] as String;
   bool clear = false;
-  void marsaRelay() => setState(() {
-    host.text = '172.17.18.43'; port.text = '25'; from.text = 'e-services@marsamaroc.co.ma';
-    username.clear(); password.clear(); clear = true; security = 'starttls';
-  });
+  bool get keepSavedPassword=>widget.value['has_password']==true&&!clear&&
+    host.text.trim()==widget.value['host']&&int.tryParse(port.text)==widget.value['port']&&
+    username.text.trim()==widget.value['username']&&security==widget.value['security'];
+  void zenataMailbox(){
+    host.text='172.17.18.57';port.text='25';from.text='ZENATA_MACAS_EMPTY@marsamaroc.co.ma';
+    username.text=r'Intra\ZEN_MCS_EMPTY';password.clear();clear=false;security='starttls';
+  }
+  @override void initState(){
+    super.initState();
+    if(widget.value['version']==0||widget.value['host']=='172.17.18.43')zenataMailbox();
+  }
   @override
   void dispose() { for (final c in [host, port, from, username, password]) { c.dispose(); } super.dispose(); }
-  Widget field(TextEditingController c, String label, {bool secret = false, bool required = true}) => Padding(padding: const EdgeInsets.only(bottom: 20), child: TextFormField(controller: c, obscureText: secret, autocorrect: false, decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()), validator: (v) => required && (v ?? '').trim().isEmpty ? 'Champ requis' : null));
+  Widget field(TextEditingController c, String label, {bool secret = false, bool required = true}) => Padding(padding: const EdgeInsets.only(bottom: 20), child: TextFormField(controller: c, obscureText: secret, autocorrect: false, onChanged:(v)=>setState((){if(secret&&v.isNotEmpty)clear=false;}), decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()), validator: (v) {
+    if(secret&&security!='relay'&&username.text.trim().isNotEmpty&&(v??'').isEmpty&&!keepSavedPassword)return 'Saisissez le mot de passe de ce compte SMTP';
+    return required && (v ?? '').trim().isEmpty ? 'Champ requis' : null;
+  }));
   @override
   Widget build(BuildContext context) => AlertDialog(title: const Text('Configuration e-mail'), content: SizedBox(width: 560, child: SingleChildScrollView(child: Form(key: form, child: Column(mainAxisSize: MainAxisSize.min, children: [
-    OutlinedButton.icon(onPressed: marsaRelay, icon: const Icon(Icons.settings_suggest_outlined), label: const Text('Utiliser le relais Marsa Maroc')),
+    OutlinedButton.icon(onPressed:()=>setState(zenataMailbox), icon: const Icon(Icons.settings_suggest_outlined), label: const Text('Utiliser la boîte Zenata')),
     const SizedBox(height: 20),
     field(host, 'Serveur / adresse du relais SMTP'), field(port, 'Port'), field(from, 'Adresse e-mail expéditrice'),
     DropdownButtonFormField<String>(key: ValueKey(security), isExpanded: true, initialValue: security, decoration: const InputDecoration(labelText: 'Sécurité SMTP', border: OutlineInputBorder()), items: [const DropdownMenuItem(value: 'starttls', child: Text('STARTTLS (ports 25 ou 587)')), if (!widget.native || security == 'tls') const DropdownMenuItem(value: 'tls', child: Text('TLS direct (port 465)')), const DropdownMenuItem(value: 'relay', child: Text('Relais interne sans authentification'))], onChanged: (v) => setState(() => security = v!)),
@@ -284,7 +296,7 @@ class _SmtpDialogState extends State<_SmtpDialog> {
     const SizedBox(height: 20),
     if (security != 'relay') ...[
       field(username, 'Identifiant SMTP (si demandé)', required: false),
-      field(password, widget.value['has_password'] == true ? 'Nouveau mot de passe (vide = conserver)' : 'Mot de passe SMTP', secret: true, required: false),
+      field(password, keepSavedPassword ? 'Nouveau mot de passe (vide = conserver)' : 'Mot de passe SMTP', secret: true, required: false),
       CheckboxListTile(value: clear, onChanged: (v) => setState(() => clear = v!), title: const Text('Supprimer le mot de passe enregistré')),
     ],
     const Text('Sans authentification : laisser l’identifiant et le mot de passe vides. Le mot de passe enregistré n’est jamais renvoyé à l’écran. Enregistrer puis utiliser « Envoyer un e-mail de test » pour valider l’envoi avec une pièce jointe Excel.'),

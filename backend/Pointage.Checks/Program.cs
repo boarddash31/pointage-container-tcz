@@ -57,6 +57,7 @@ Check(AccountRules.Password("A long normal password"), "long passphrase");
 Check(!AccountRules.Password("short") && !AccountRules.Password(new string('x',129)), "password bounds");
 Check(AccountRules.Roles(["admin","entree"]), "allowed roles");
 Check(AccountRules.Roles(["gate"]),"logical Gate profile accepted");
+Check(!AccountRules.Roles(["engin"]),"handling profile removed");
 Check(AccountRules.StoredRoles(["gate"]).Order().SequenceEqual(new[]{"entree","sortie"}),"Gate has entry and exit only");
 Check(AccountRules.StoredRoles(["entree"]).Order().SequenceEqual(new[]{"entree","sortie"}),"legacy entry maps to Gate");
 Check(!AccountRules.Roles(["admin","admin"]) && !AccountRules.Roles(["owner"]) && !AccountRules.Roles([]), "reject invalid roles");

@@ -5,7 +5,7 @@ import 'package:pointage_container/data/reports_api.dart';
 import 'package:pointage_container/ui/reports_screen.dart';
 
 class ReportFixture extends ReportsApi {
-  ReportFixture({this.native = false})
+  ReportFixture({this.native = false,this.savedSmtp})
     : super(
         SupabaseClient(
           'https://example.supabase.co',
@@ -14,6 +14,7 @@ class ReportFixture extends ReportsApi {
         ),
       );
   final bool native;
+  final Map<String,dynamic>? savedSmtp;
   final writes = <Map<String, dynamic>>[];
   final jobs = <Map<String, dynamic>>[];
   final runs = <Map<String, dynamic>>[];
@@ -42,7 +43,7 @@ class ReportFixture extends ReportsApi {
       ];
     }
     return {
-      'smtp': {
+      'smtp': savedSmtp??{
         'version': 0,
         'host': '',
         'port': 587,
@@ -64,6 +65,25 @@ class ReportFixture extends ReportsApi {
 }
 
 void main() {
+  for(final sameMailbox in [true,false]){
+    testWidgets('saved SMTP password ${sameMailbox?'can be retained for the same mailbox':'cannot be reused for the new mailbox'}',(tester)async{
+      tester.view.physicalSize=const Size(1200,1400);tester.view.devicePixelRatio=1;
+      addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
+      final api=ReportFixture(native:true,savedSmtp:{'version':4,'host':sameMailbox?'172.17.18.57':'172.17.18.43',
+        'port':25,'from':sameMailbox?'ZENATA_MACAS_EMPTY@marsamaroc.co.ma':'e-services@marsamaroc.co.ma',
+        'security':'starttls','username':sameMailbox?r'Intra\ZEN_MCS_EMPTY':'old-account','has_password':true});
+      await tester.pumpWidget(MaterialApp(home:Scaffold(body:ReportsScreen(api:api))));await tester.pumpAndSettle();
+      await tester.tap(find.text('Configuration e-mail'));await tester.pumpAndSettle();
+      await tester.tap(find.text('Enregistrer'));await tester.pumpAndSettle();
+      if(sameMailbox){
+        expect(api.writes.single['body'],containsPair('password',''));
+        expect(api.writes.single['body'],containsPair('clear_password',false));
+      }else{
+        expect(api.writes,isEmpty);expect(find.text('Saisissez le mot de passe de ce compte SMTP'),findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
   testWidgets(
     'delete requires confirmation, works while SMTP is unavailable and retains history without retry',
     (tester) async {
@@ -123,7 +143,7 @@ void main() {
     },
   );
   testWidgets(
-    'native SMTP preset fills STARTTLS port25 without credentials and requires explicit save',
+    'Zenata mailbox preset requires the SMS password and explicit save with confirmed STARTTLS',
     (tester) async {
       tester.view.physicalSize = const Size(1200, 1400);
       tester.view.devicePixelRatio = 1;
@@ -140,19 +160,24 @@ void main() {
       expect(api.writes, isEmpty);
       await tester.tap(find.text('Configuration e-mail'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Utiliser le relais Marsa Maroc'));
+      await tester.tap(find.text('Utiliser la boîte Zenata'));
       await tester.pumpAndSettle();
       expect(api.writes, isEmpty);
       await tester.tap(find.text('Enregistrer'));
       await tester.pumpAndSettle();
+      expect(api.writes,isEmpty);
+      expect(find.text('Saisissez le mot de passe de ce compte SMTP'),findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextFormField,'Mot de passe SMTP'),'TEST-SMS-PASSWORD-ONLY');
+      await tester.tap(find.text('Enregistrer'));
+      await tester.pumpAndSettle();
       final config = api.writes.single['body'] as Map;
-      expect(config['host'], '172.17.18.43');
+      expect(config['host'], '172.17.18.57');
       expect(config['port'], 25);
-      expect(config['from'], 'e-services@marsamaroc.co.ma');
+      expect(config['from'], 'ZENATA_MACAS_EMPTY@marsamaroc.co.ma');
       expect(config['security'], 'starttls');
-      expect(config['username'], '');
-      expect(config['password'], '');
-      expect(config['clear_password'], true);
+      expect(config['username'], r'Intra\ZEN_MCS_EMPTY');
+      expect(config['password'], 'TEST-SMS-PASSWORD-ONLY');
+      expect(config['clear_password'], false);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -216,6 +241,7 @@ void main() {
       await tester.enterText(fields.at(0), 'smtp.example.invalid');
       await tester.enterText(fields.at(1), '587');
       await tester.enterText(fields.at(2), 'zenata@example.invalid');
+      await tester.enterText(fields.at(3), '');
       await tester.tap(find.text('Enregistrer'));
       await tester.pumpAndSettle();
       expect(api.writes.single['route'], 'smtp');

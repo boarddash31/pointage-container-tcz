@@ -270,6 +270,8 @@ class PointageRepository {
           .select('id,visit_id,event_id,kind,status,storage_path,created_at,snapshot')
           .order('created_at', ascending: false).limit(200));
 
+  Future<void> deleteAgent(String id,{required int expectedVersion}) async => throw UnsupportedError('Suppression disponible sur le backend SQL Server.');
+
   Future<Map<String, dynamic>> createAgent({
     required String phone,
     required String firstName,

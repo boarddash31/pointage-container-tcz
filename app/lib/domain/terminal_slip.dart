@@ -1,3 +1,4 @@
+import 'terminal_branding.dart';
 /// Presentation values for the Charge/Decharge form, derived from the archived event.
 class TerminalSlip {
   TerminalSlip._({required this.title,required this.date,required this.visit,
@@ -6,7 +7,7 @@ class TerminalSlip {
   final List<List<String>> rows;
   final List<String> references;
   static const columns=['VOIE','Hnd','Statut','Conteneur','Ligne','ISO'];
-  static const footer=['Zenata Port Sec'];
+  static const footer=[TerminalBranding.footer];
   String get orderKind => title=='Bon Décharge'?'ERO':'EDO';
   static bool supports(String kind)=>['ENTREE','DEPOSE','PRISE','SORTIE'].contains(kind.toUpperCase());
   static Map<String,dynamic> _map(dynamic value)=>value is Map?Map<String,dynamic>.from(value):{};

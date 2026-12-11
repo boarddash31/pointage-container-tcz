@@ -3,6 +3,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../domain/gate_out_slip.dart';
+import '../domain/terminal_branding.dart';
 
 class GateOutSlipPdf {
   static const copies = ['Client', 'Transporteur', 'Sécurité'];
@@ -16,10 +17,7 @@ class GateOutSlipPdf {
       child: pw.Text(value, style: pw.TextStyle(fontSize: 9,
         fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal)),
     );
-    String containers(String Function(GateOutContainer) field) => [
-      for (var i = 0; i < slip.containers.length; i++)
-        'TC${i + 1} : ${field(slip.containers[i])}',
-    ].join('\n');
+    String containers(String Function(GateOutContainer) field)=>slip.containers.map(field).join(' / ');
     final rows = [
       ['TRANSPORTEUR', slip.fields['haulier'] ?? ''],
       ['DATE ET HEURE', slip.date],
@@ -32,14 +30,14 @@ class GateOutSlipPdf {
       ['LIGNE OPÉRATEUR', containers((c) => c.line)],
       ['SCELLÉ', containers((c) => c.seal)],
       ['STATUT', slip.emptyChassis ? 'Camion vide / Châssis nu' : containers((c) => c.status)],
-      ['ID AGENT', (slip.fields['agent_id'] ?? '').isNotEmpty ? slip.fields['agent_id']! : slip.agent],
+      ['AGENT TERMINAL', slip.agent.isEmpty?'Agent non renseigné':slip.agent],
     ];
     for (final copy in copies) {
       pdf.addPage(pw.Page(pageFormat: PdfPageFormat.a5,
         margin: const pw.EdgeInsets.all(20),
         build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
           pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-            pw.Image(logo, width: 84, height: 49, fit: pw.BoxFit.contain),
+            pw.Image(logo, width: TerminalBranding.logoWidth, height: TerminalBranding.logoHeight, fit: pw.BoxFit.contain),
             pw.Text('Exemplaire $copy', style: const pw.TextStyle(fontSize: 9)),
           ]),
           pw.SizedBox(height: 9),
@@ -51,7 +49,7 @@ class GateOutSlipPdf {
             pw.TableRow(children: [cell(row[0], bold: true), cell(row[1])]),
           ]),
           pw.Spacer(),
-          pw.Center(child: pw.Text('Zenata Port Sec', style: const pw.TextStyle(fontSize: 9))),
+          pw.Center(child: pw.Text(TerminalBranding.footer, style: const pw.TextStyle(fontSize: 9))),
         ]),
       ));
     }

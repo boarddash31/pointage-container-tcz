@@ -30,26 +30,46 @@ class FreepoolExport {
     return code == null || code.isEmpty ? 'NON RENSEIGNÉ' : code;
   }
 
-  static String category(Map<String, dynamic> row) =>
-      categories.contains(row['category'])
-      ? row['category'] as String
-      : 'UNCLASSIFIED';
+  static String category(Map<String, dynamic> row) {
+    final stored = row['category'];
+    if (categories.contains(stored) && stored != 'UNCLASSIFIED')
+      return stored as String;
+    final iso = '${row['iso_code'] ?? ''}'.trim().toUpperCase(),
+        size = sizeFeet(row);
+    final valid = RegExp(r'^[A-Z0-9]{4}$').hasMatch(iso);
+    final type =
+        row['type_code'] ?? (valid ? FreepoolTemplate.typeCodes[iso[2]] : null);
+    if (size == null) return 'UNCLASSIFIED';
+    return switch (type) {
+      'DV' =>
+        size == 20
+            ? '20 DV'
+            : valid && iso[1] == '2'
+            ? '40 DV ST'
+            : '40 DV HC',
+      'RE' => size == 20 ? 'FRIGO 20' : 'FRIGO 40',
+      'OT' || 'CF' || 'TK' || 'CT' => 'OT&FL&HP&CT',
+      _ => 'UNCLASSIFIED',
+    };
+  }
 
   static num? knownEvp(Map<String, dynamic> row) {
     final value = row['evp'];
-    return category(row) != 'UNCLASSIFIED' &&
-            value is num &&
-            value.isFinite &&
-            value > 0
-        ? value
-        : null;
+    if (value is num && value.isFinite && value > 0) return value;
+    if (value != null) return null;
+    return FreepoolTemplate.fallbackEvp['${sizeFeet(row)}'];
   }
 
   static int? sizeFeet(Map<String, dynamic> row) {
-    if (row['size_feet'] case final int size) {
-      return size;
+    final raw = row['report_size_feet'] ?? row['size_feet'];
+    if (raw is int && [20, 40, 45].contains(raw))
+      return raw == 45 && row['category'] != '45 DV' ? 40 : raw;
+    final iso = '${row['iso_code'] ?? ''}'.trim().toUpperCase();
+    if (RegExp(r'^[A-Z0-9]{4}$').hasMatch(iso)) {
+      final size = FreepoolTemplate.lengthCodes[iso[0]];
+      if (size != null) return size == 45 ? 40 : size;
     }
-    return switch (category(row)) {
+    return switch (row['category']) {
       '20 DV' || 'FRIGO 20' => 20,
       '40 DV ST' || '40 DV HC' || 'FRIGO 40' => 40,
       '45 DV' => 45,

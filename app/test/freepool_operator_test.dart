@@ -112,7 +112,7 @@ void main() {
     },
   );
   test(
-    'manual Excel reports custom factor and missing EVP honestly instead of hardcoded parameter or fabricated zero',
+    'manual Excel counts a known length without category and removes the unclassified column',
     () {
       final report = FreepoolExport.repository(FreepoolFixture());
       final rows = [
@@ -125,12 +125,14 @@ void main() {
       final book = Excel.decodeBytes(
         report.workbook(rows, DateTime(2026, 11, 24), operatorId: 'MSC'),
       );
-      expect(cell(book['RECAP'], 5, 0), contains('20 pieds : 1.25'));
-      expect(num.parse(cell(book['RECAP'], 3, 11)), 1.25);
-      expect(cell(book['RECAP'], 4, 0), contains('1 conteneur(s)'));
-      expect(cell(book['RECAP'], 2, 11), 'EVP connus');
-      expect(book['NON CLASSES'].maxRows, 2);
-      expect(FreepoolExport.missingEvp(rows), 1);
+      expect(cell(book['RECAP'], 5, 0), contains('20 pieds : 1.25 / 1'));
+      expect(num.parse(cell(book['RECAP'], 3, 11)), 2.25);
+      expect(cell(book['RECAP'], 4, 0), isEmpty);
+      expect(cell(book['RECAP'], 2, 11), 'EVP');
+      expect(book['RECAP'].maxColumns,12);
+      expect(book.tables.keys,isNot(contains('NON CLASSES')));
+      expect(book['AUTRES CONTENEURS'].maxRows, 2);
+      expect(FreepoolExport.missingEvp(rows), 0);
     },
   );
   testWidgets(
@@ -142,7 +144,7 @@ void main() {
         ..addAll(
           List.generate(
             4,
-            (index) => row('MSC', 'UNKNOWN$index', category: null, evp: null),
+            (index) => {...row('MSC', 'UNKNOWN$index', category: null, evp: null),'iso_code':'????'},
           ),
         );
       await tester.pumpWidget(
@@ -228,7 +230,7 @@ void main() {
       final report = FreepoolExport.repository(FreepoolFixture());
       final prefix = 'CARRIER_WITH_A_VERY_LONG_IDENTIFIER_';
       final rows = [
-        row('${prefix}ONE', 'fixture1', category: 'unknown', evp: null),
+        {...row('${prefix}ONE', 'fixture1', category: 'unknown', evp: null),'iso_code':'22ZZ'},
         row('${prefix}TWO', 'fixture2'),
         row('A/B', 'fixture3'),
         row('A:B', 'fixture4'),
@@ -250,9 +252,9 @@ void main() {
         );
         expect(num.parse(cell(book['RECAP'], 3, 10)), 1);
         expect(cell(book['RECAP'], 1, 1), selected['armateur_id']);
-        if (selected == rows.first) expect(book['NON CLASSES'].maxRows, 2);
+        if (selected == rows.first) expect(book['AUTRES CONTENEURS'].maxRows, 2);
       }
-      expect(report.summary([rows.first])['UNCLASSIFIED'], 0);
+      expect(report.summary([rows.first])['UNCLASSIFIED'], 1);
     },
   );
   testWidgets(

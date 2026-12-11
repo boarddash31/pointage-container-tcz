@@ -19,10 +19,13 @@ import 'transport_orders_screen.dart';
 import '../domain/truck_plate.dart';
 import 'truck_diagram.dart';
 import 'gate_mission_icon.dart';
+import 'container_number_field.dart';
 import '../utils/fullscreen_helper.dart';
 
 void message(BuildContext context,String text) => ScaffoldMessenger.of(context)
   ..hideCurrentSnackBar()..showSnackBar(SnackBar(content:Text(text)));
+
+const missingNavisMessage='TC absent dans N4\nSaisissez ligne et ISO';
 
 Future<OperatorRecord?> showOperatorPicker(BuildContext context, List<OperatorRecord> operators) async {
   var query = '';
@@ -301,13 +304,16 @@ class _EntryScreenState extends State<EntryScreen> {
     final rows=List<Map<String,dynamic>>.from(result as List);
     return rows.isEmpty?null:rows.single;
   }
-  Future<void> lookupNavis(bool second) async {
+  Future<void> lookupNavis(bool second,{bool notify=false}) async {
+    String? noticeTitle;
+    var referenceMissing=false;
     final requested=second?number2:number;
     if(!ContainerNumber.isValid(requested))return;
     String hint;
     try {
       final reference=await navisReference(requested);
       if(!mounted || (second?number2:number)!=requested)return;
+      referenceMissing=reference==null;
       setState((){if(second){n4Known2=reference!=null;}else{n4Known=reference!=null;}});
       if(reference!=null){
         final line=reference['line_operator'] as String? ?? '';
@@ -320,12 +326,17 @@ class _EntryScreenState extends State<EntryScreen> {
         });
       }
       final item=second?orderItem2:orderItem;
-      final error=NavisReceipt.error(reference,operator:item?.armateur??'',iso:item?.iso??'',registeredIsos:registeredIsos);
-      hint=reference==null?'TC absent de N4 : saisissez l’ISO et la ligne maritime. La fiche sera créée avec la restitution.':
+      final error=item==null?null:NavisReceipt.error(reference,operator:item.armateur,iso:item.iso,registeredIsos:registeredIsos);
+      noticeTitle=reference==null?'Nouveau conteneur':error!=null?'Conteneur incompatible':item==null?'Conteneur trouvé dans Navis':'Conteneur compatible';
+      hint=reference==null?missingNavisMessage:
         error??(item==null?'N4 : ${reference['line_operator']} · ${reference['iso_code']}. Sélectionnez un ERO correspondant.':'N4 conforme : ${reference['line_operator']} · ${reference['iso_code']}.');
     }catch(e){if(mounted&&(second?number2:number)==requested)setState((){if(second){n4Known2=false;}else{n4Known=false;}});hint='N4 indisponible : saisie manuelle possible. Les contrôles seront refaits à l’enregistrement.';}
     if(!mounted || (second?number2:number)!=requested)return;
     setState((){if(second){lookupHint2=hint;}else{lookupHint=hint;}});
+    if(notify&&mounted)await showDialog<void>(context:context,builder:(dialog)=>AlertDialog(
+      title:referenceMissing?null:Text(noticeTitle??'Vérification Navis indisponible'),
+      content:Text(referenceMissing?missingNavisMessage:'$requested\n$hint',style:referenceMissing?const TextStyle(color:Colors.red):null),
+      actions:[TextButton(key:const ValueKey('navis-result-close'),onPressed:()=>Navigator.pop(dialog),child:const Text('Continuer'))]));
   }
   Future<void> pasteFromClipboard({bool second = false}) async {
     try {
@@ -336,62 +347,28 @@ class _EntryScreenState extends State<EntryScreen> {
         return;
       }
       if (second) {
-        setContainerText2(text);
+        setContainerText2(text,notify:true);
       } else {
-        setContainerText(text);
+        setContainerText(text,notify:true);
       }
     } catch (_) {
       if (mounted) message(context, 'Impossible d’accéder au presse-papier.');
     }
   }
-  void setContainerText(String text) {
-    final cleaned = text.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toUpperCase();
-    for (var i = 0; i < 11; i++) {
-      if (i < cleaned.length) {
-        boxes[i].text = cleaned[i];
-      } else {
-        boxes[i].clear();
-      }
-    }
-    setState(() {});
-    if (number.length == 11) {
-      FocusScope.of(context).unfocus();
-      lookup();
-    } else if (cleaned.isNotEmpty && cleaned.length < 11) {
-      focus[cleaned.length].requestFocus();
+  void setContainerText(String text,{bool notify=false})=>setNumber(text,false,notify:notify);
+  void setContainerText2(String text,{bool notify=false})=>setNumber(text,true,notify:notify);
+  void setNumber(String text,bool second,{bool notify=false}){
+    final cleaned=text.replaceAll(RegExp(r'[^a-zA-Z0-9]'),'').toUpperCase();
+    final b=second?boxes2:boxes;
+    for(var i=0;i<11;i++){b[i].text=i<cleaned.length?cleaned[i]:'';}
+    setState((){if(second){lookupHint2=null;n4Known2=false;}else{lookupHint=null;n4Known=false;}});
+    if(ContainerNumber.isValid(second?number2:number)){
+      if(widget.repository.usesSql&&kind=='loaded'){lookupNavis(second,notify:notify);}
+      else{second?lookup2():lookup();}
     }
   }
-  void setContainerText2(String text) {
-    final cleaned = text.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toUpperCase();
-    for (var i = 0; i < 11; i++) {
-      if (i < cleaned.length) {
-        boxes2[i].text = cleaned[i];
-      } else {
-        boxes2[i].clear();
-      }
-    }
-    setState(() {});
-    if (number2.length == 11) {
-      FocusScope.of(context).unfocus();
-      lookup2();
-    } else if (cleaned.isNotEmpty && cleaned.length < 11) {
-      focus2[cleaned.length].requestFocus();
-    }
-  }
-  void clearBoxes() {
-    for (final b in boxes) {
-      b.clear();
-    }
-    setState(() => lookupHint = null);
-    focus[0].requestFocus();
-  }
-  void clearBoxes2() {
-    for (final b in boxes2) {
-      b.clear();
-    }
-    setState(() => lookupHint2 = null);
-    focus2[0].requestFocus();
-  }
+  void clearBoxes(){setContainerText('');focus[0].requestFocus();}
+  void clearBoxes2(){setContainerText2('');focus2[0].requestFocus();}
   Future<void> pickOperator({bool forSecond = false}) async {
     if(forSecond?lockedEro2:lockedEro){message(context,kind=='loaded'?'La ligne et l’ISO sont renseignés depuis N4. Sélectionnez un TC et un ERO correspondants.':'Armateur défini par l’article EDO. Choisissez un autre article pour le changer.');return;}
     if (_isPickerOpen) return;
@@ -551,10 +528,6 @@ class _EntryScreenState extends State<EntryScreen> {
         lookupHint=null;lookupHint2=null;kind='loaded';isTwin=false;iso='';iso2='';n4Known=false;n4Known2=false;lineText.clear();line2Text.clear();
       });
 
-      // 1. Directly trigger native browser/windows print popup
-      if (bonBytes != null) {
-        await _sendToPrinter(bonBytes, kind: 'ENTREE', visitId: visitId, plate: savedPlate);
-      }
 
       // Re-assert fullscreen if enabled
       if (widget.isFullScreen) {
@@ -597,213 +570,16 @@ class _EntryScreenState extends State<EntryScreen> {
     finally{if(mounted)setState(()=>busy=false);}
   }
 
-  Widget containerBoxes({bool second = false}){
-    final currentNumber = second ? number2 : number;
-    final b = second ? boxes2 : boxes;
-    final f = second ? focus2 : focus;
-    final isValid = currentNumber.length == 11 && ContainerNumber.isValid(currentNumber);
-    final expected = currentNumber.length >= 10 ? ContainerNumber.expectedCheckDigit(currentNumber) : null;
-    final has11 = currentNumber.length == 11;
-    final checkDigitMismatch = has11 && !isValid && expected != null;
-
+  Widget containerBoxes({bool second=false}){
+    final value=second?number2:number;
     return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(child:Text(second ? '2ème Conteneur (20\') · ISO 6346 *' : (isTwin ? '1er Conteneur (20\') · ISO 6346 *' : 'Numéro du conteneur · ISO 6346 *'),
-            maxLines:2,overflow:TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w700))),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextButton.icon(
-                style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8)),
-                onPressed: () => pasteFromClipboard(second: second),
-                icon: const Icon(Icons.paste_rounded, size: 16),
-                label: const Text('Coller', style: TextStyle(fontSize: 12)),
-              ),
-              if (currentNumber.isNotEmpty)
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.clear, size: 16),
-                  tooltip: 'Effacer',
-                  onPressed: second ? clearBoxes2 : clearBoxes,
-                ),
-            ],
-          ),
-        ],
-      ),
-      const SizedBox(height:6),
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final availableWidth = constraints.maxWidth;
-          final bool isCompact = availableWidth < 380;
-          final double intraGap = isCompact ? (availableWidth < 330 ? 1.5 : 2.0) : 3.0;
-          final double sepGap = isCompact ? (availableWidth < 330 ? 5.0 : 7.0) : 10.0;
-          final double totalGaps = (8 * intraGap) + (2 * sepGap);
-          final double computedWidth = ((availableWidth - totalGaps) / 11).floorToDouble();
-          final double boxWidth = computedWidth.clamp(23.0, 34.0);
-          final bool isFull = widget.isFullScreen;
-          final double boxHeight = isFull ? (isCompact ? 33.0 : 36.0) : (isCompact ? 40.0 : 44.0);
-          final double fontSize = isFull ? (isCompact ? 12.0 : 13.5) : (isCompact ? 13.0 : 15.0);
-
-          return CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.keyV, control: true): () => pasteFromClipboard(second: second),
-              const SingleActivator(LogicalKeyboardKey.keyV, meta: true): () => pasteFromClipboard(second: second),
-            },
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              physics: const ClampingScrollPhysics(),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: List.generate(11, (i) {
-                  final isLetter = i < 4;
-                  final isCheckDigit = i == 10;
-                  final isSep = (i == 3 || i == 9);
-                  final rightPadding = isCheckDigit ? 0.0 : (isSep ? sepGap : intraGap);
-
-                  return Padding(
-                    padding: EdgeInsets.only(right: rightPadding),
-                    child: SizedBox(
-                      width: boxWidth,
-                      height: boxHeight,
-                      child: TextFormField(
-                        controller: b[i],
-                        focusNode: f[i],
-                        textAlign: TextAlign.center,
-                        textInputAction: TextInputAction.next,
-                        inputFormatters: [
-                          SingleCharOverrideFormatter(
-                            isLetter: isLetter,
-                            onAdvance: () => _advanceBox(i, second),
-                          ),
-                        ],
-                        keyboardType: isLetter ? TextInputType.text : TextInputType.number,
-                        style: TextStyle(
-                          fontSize: fontSize,
-                          fontWeight: FontWeight.bold,
-                          color: isCheckDigit ? const Color(0xffb45309) : const Color(0xff0f172a),
-                        ),
-                        onTap: () {
-                          b[i].selection = TextSelection(baseOffset: 0, extentOffset: b[i].text.length);
-                        },
-                        onFieldSubmitted: (_) => _advanceBox(i, second),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          counterText: '',
-                          contentPadding: EdgeInsets.symmetric(vertical: isFull ? 4 : 8, horizontal: 0),
-                          filled: true,
-                          fillColor: isLetter
-                              ? const Color(0xffe9f3fa)
-                              : (isCheckDigit ? const Color(0xfffff8e1) : Colors.white),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                            borderSide: BorderSide(
-                              color: isCheckDigit ? Colors.amber.shade700 : Colors.grey.shade400,
-                              width: isCheckDigit ? 1.5 : 1.0,
-                            ),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                            borderSide: BorderSide(
-                              color: isCheckDigit ? Colors.amber.shade700 : Colors.grey.shade400,
-                              width: isCheckDigit ? 1.5 : 1.0,
-                            ),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                            borderSide: BorderSide(
-                              color: isCheckDigit ? Colors.amber.shade800 : const Color(0xff075a8d),
-                              width: 2.0,
-                            ),
-                          ),
-                        ),
-                        onChanged: (v) {
-                          if (second ? (lookupHint2 != null) : (lookupHint != null)) {
-                            setState(() => second ? lookupHint2 = null : lookupHint = null);
-                          }
-                          setState(() {});
-                        },
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ),
-          );
-        },
-      ),
-      const SizedBox(height:6),
-      if (isValid)
-        const Row(
-          children: [
-            Icon(Icons.check_circle, color: Color(0xff168846), size: 16),
-            SizedBox(width: 6),
-            Text('Numéro ISO 6346 conforme et vérifié',
-                style: TextStyle(fontSize: 12, color: Color(0xff168846), fontWeight: FontWeight.w600)),
-          ],
-        )
-      else if (checkDigitMismatch)
-        Row(
-          children: [
-            const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 16),
-            const SizedBox(width: 6),
-            Text('Chiffre calculé : $expected (saisi : ${b[10].text})',
-                style: const TextStyle(fontSize: 12, color: Colors.orange, fontWeight: FontWeight.w600)),
-            const SizedBox(width: 8),
-            ActionChip(
-              visualDensity: VisualDensity.compact,
-              label: Text('Corriger en $expected', style: const TextStyle(fontSize: 11)),
-              onPressed: () {
-                b[10].text = expected.toString();
-                setState(() {});
-                if(second) {
-                  lookup2();
-                  iso2Focus.requestFocus();
-                  iso2Controller.selection = TextSelection(baseOffset: 0, extentOffset: iso2Controller.text.length);
-                } else {
-                  lookup();
-                  isoFocus.requestFocus();
-                  isoController.selection = TextSelection(baseOffset: 0, extentOffset: isoController.text.length);
-                }
-              },
-            ),
-          ],
-        )
-      else if (currentNumber.length == 10 && expected != null)
-        Row(
-          children: [
-            Icon(Icons.info_outline, color: Color(0xff075a8d), size: 16),
-            const SizedBox(width: 6),
-            Text('Chiffre de contrôle attendu : $expected',
-                style: const TextStyle(fontSize: 12, color: Color(0xff075a8d), fontWeight: FontWeight.w600)),
-            const SizedBox(width: 8),
-            ActionChip(
-              visualDensity: VisualDensity.compact,
-              label: Text('Appliquer $expected', style: const TextStyle(fontSize: 11)),
-              onPressed: () {
-                b[10].text = expected.toString();
-                setState(() {});
-                if(second) {
-                  lookup2();
-                  iso2Focus.requestFocus();
-                  iso2Controller.selection = TextSelection(baseOffset: 0, extentOffset: iso2Controller.text.length);
-                } else {
-                  lookup();
-                  isoFocus.requestFocus();
-                  isoController.selection = TextSelection(baseOffset: 0, extentOffset: isoController.text.length);
-                }
-              },
-            ),
-          ],
-        )
-      else if (!widget.isFullScreen)
-        const Text('4 lettres + 7 chiffres, avec chiffre de contrôle',style:TextStyle(fontSize:11, color: Colors.grey)),
+      Row(children:[Expanded(child:Text(second?'Conteneur 2 · ISO 6346 *':isTwin?'Conteneur 1 · ISO 6346 *':'Numéro du conteneur · ISO 6346 *',style:const TextStyle(fontWeight:FontWeight.w700))),
+        IconButton(tooltip:'Effacer le numéro',icon:const Icon(Icons.clear),onPressed:()=>setNumber('',second))]),
+      ContainerNumberField(key:ValueKey('entry-container-${second?2:1}'),value:value,focusNode:second?focus2[0]:focus[0],
+        onChanged:(value)=>setNumber(value,second,notify:true),
+        onSubmitted:()=>lookupNavis(second,notify:true)),
     ]);
   }
-
   Widget _buildPlateAndCinRow({bool dense = false}) {
     final isDense = dense || widget.isFullScreen;
     return Row(
@@ -869,40 +645,6 @@ class _EntryScreenState extends State<EntryScreen> {
     );
   }
 
-  Future<void> _sendToPrinter(Uint8List bytes, {required String kind, required String visitId, required String plate}) async {
-    final fileName = 'Bon_${kind}_${plate.isNotEmpty ? plate : visitId}';
-    try {
-      final printerName = await SharedPreferencesAsync().getString('preferred_printer_name') ?? '';
-      if (printerName.isNotEmpty) {
-        final info = await Printing.info();
-        if (info.directPrint && info.canListPrinters) {
-          final printers = await Printing.listPrinters();
-          final matches = printers.where((p) => p.name == printerName);
-          if (matches.isNotEmpty) {
-            final printed = await Printing.directPrintPdf(
-              printer: matches.first,
-              onLayout: (_) => bytes,
-              name: fileName,
-            );
-            if (printed) return;
-          }
-        }
-      }
-      final printed = await Printing.layoutPdf(
-        onLayout: (_) => bytes,
-        name: fileName,
-      );
-      if (!printed) {
-        await Printing.sharePdf(bytes: bytes, filename: '$fileName.pdf');
-      }
-    } catch (_) {
-      await Printing.sharePdf(bytes: bytes, filename: '$fileName.pdf');
-    } finally {
-      if (widget.isFullScreen) {
-        FullscreenHelper.requestBrowserFullscreen();
-      }
-    }
-  }
 
   Widget _buildBottomBar() {
     final screenWidth = MediaQuery.sizeOf(context).width;
@@ -1130,7 +872,7 @@ class _EntryScreenState extends State<EntryScreen> {
                             if (!widget.isFullScreen && lookupHint != null)
                               Padding(
                                 padding: const EdgeInsets.only(top: 6),
-                                child: Text(lookupHint!, style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+                                child: Text(lookupHint!, style: TextStyle(color: lookupHint==missingNavisMessage?Colors.red:Theme.of(context).colorScheme.primary)),
                               ),
                             const SizedBox(height: 10),
                             // Code ISO 1 & Armateur 1 (Même ligne / Same Row)
@@ -1239,7 +981,7 @@ class _EntryScreenState extends State<EntryScreen> {
                             if (!widget.isFullScreen && lookupHint2 != null)
                               Padding(
                                 padding: const EdgeInsets.only(top: 6),
-                                child: Text(lookupHint2!, style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+                                child: Text(lookupHint2!, style: TextStyle(color: lookupHint2==missingNavisMessage?Colors.red:Theme.of(context).colorScheme.primary)),
                               ),
                             const SizedBox(height: 10),
                             // Code ISO 2 & Armateur 2 (Même ligne / Same Row)
@@ -1475,7 +1217,7 @@ class _EntryScreenState extends State<EntryScreen> {
                     if (!widget.isFullScreen && lookupHint != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 7),
-                        child: Text(lookupHint!, style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+                        child: Text(lookupHint!, style: TextStyle(color: lookupHint==missingNavisMessage?Colors.red:Theme.of(context).colorScheme.primary)),
                       ),
                     const SizedBox(height: 12),
                     // 5. Code ISO & Armateur (Même ligne / Same Row)
@@ -2000,22 +1742,13 @@ class _ExitScreenState extends State<ExitScreen> {
     }
   }
 
-  Future<void> pasteFromClipboard({bool second = false}) async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    if (!mounted) return;
-    final text = data?.text?.replaceAll(RegExp(r'\s+'), '').toUpperCase() ?? '';
-    if (text.isEmpty) return;
-    final b = second ? boxes2 : boxes1;
-    final f = second ? focus2 : focus1;
-    for (int i = 0; i < 11 && i < text.length; i++) {
-      b[i].text = text[i];
-    }
-    setState(() {});
-    if (text.length >= 11) {
-      FocusScope.of(context).unfocus();
-    } else {
-      f[text.length].requestFocus();
-    }
+  void setExitNumber(String value,bool second){
+    final text=value.replaceAll(RegExp(r'[^a-zA-Z0-9]'),'').toUpperCase(),b=second?boxes2:boxes1;
+    setState((){for(var i=0;i<11;i++){b[i].text=i<text.length?text[i]:'';}});
+  }
+  Future<void> pasteFromClipboard({bool second=false})async{
+    try{final data=await Clipboard.getData(Clipboard.kTextPlain);if(mounted)setExitNumber(data?.text??'',second);}
+    catch(_){if(mounted)message(context,'Utilisez Ctrl+V dans le champ conteneur.');}
   }
 
   Future<void> exitTruck(TruckVisit visit) async {
@@ -2071,10 +1804,6 @@ class _ExitScreenState extends State<ExitScreen> {
       });
       loadVisits();
 
-      // 1. Directly trigger native browser/windows print popup
-      if (pdfBytes != null) {
-        await _sendToPrinter(pdfBytes, kind: 'SORTIE', visitId: visitId, plate: visit.plate);
-      }
 
       if (widget.isFullScreen) {
         FullscreenHelper.requestBrowserFullscreen();
@@ -2396,249 +2125,15 @@ class _ExitScreenState extends State<ExitScreen> {
     );
   }
 
-  Widget exitContainerBoxes({bool second = false}) {
-    final currentNumber = second ? number2 : number1;
-    final b = second ? boxes2 : boxes1;
-    final f = second ? focus2 : focus1;
-    final isValid = currentNumber.length == 11 && ContainerNumber.isValid(currentNumber);
-    final expected = currentNumber.length >= 10 ? ContainerNumber.expectedCheckDigit(currentNumber) : null;
-    final has11 = currentNumber.length == 11;
-    final checkDigitMismatch = has11 && !isValid && expected != null;
-
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Text(
-              second ? '2ème Conteneur (20\') · ISO 6346 *' : (isTwin ? '1er Conteneur (20\') · ISO 6346 *' : 'Numéro du conteneur · ISO 6346 *'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextButton.icon(
-                style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8)),
-                onPressed: () => pasteFromClipboard(second: second),
-                icon: const Icon(Icons.paste_rounded, size: 16),
-                label: const Text('Coller', style: TextStyle(fontSize: 12)),
-              ),
-              if (currentNumber.isNotEmpty)
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.clear, size: 16),
-                  tooltip: 'Effacer',
-                  onPressed: () {
-                    for (final c in b) {
-                      c.clear();
-                    }
-                    setState(() {});
-                  },
-                ),
-            ],
-          ),
-        ],
-      ),
-      const SizedBox(height: 6),
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final availableWidth = constraints.maxWidth;
-          final bool isCompact = availableWidth < 380;
-          final double intraGap = isCompact ? (availableWidth < 330 ? 1.5 : 2.0) : 3.0;
-          final double sepGap = isCompact ? (availableWidth < 330 ? 5.0 : 7.0) : 10.0;
-          final double totalGaps = (8 * intraGap) + (2 * sepGap);
-          final double computedWidth = ((availableWidth - totalGaps) / 11).floorToDouble();
-          final double boxWidth = computedWidth.clamp(23.0, 34.0);
-          final bool isFull = widget.isFullScreen;
-          final double boxHeight = isFull ? (isCompact ? 33.0 : 36.0) : (isCompact ? 40.0 : 44.0);
-          final double fontSize = isFull ? (isCompact ? 12.0 : 13.5) : (isCompact ? 13.0 : 15.0);
-
-          return CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.keyV, control: true): () => pasteFromClipboard(second: second),
-              const SingleActivator(LogicalKeyboardKey.keyV, meta: true): () => pasteFromClipboard(second: second),
-            },
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              physics: const ClampingScrollPhysics(),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: List.generate(11, (i) {
-                  final isLetter = i < 4;
-                  final isCheckDigit = i == 10;
-                  final isSep = (i == 3 || i == 9);
-                  final rightPadding = isCheckDigit ? 0.0 : (isSep ? sepGap : intraGap);
-
-                  return Padding(
-                    padding: EdgeInsets.only(right: rightPadding),
-                    child: SizedBox(
-                      width: boxWidth,
-                      height: boxHeight,
-                      child: TextFormField(
-                        controller: b[i],
-                        focusNode: f[i],
-                        textAlign: TextAlign.center,
-                        textInputAction: TextInputAction.next,
-                        inputFormatters: [
-                          SingleCharOverrideFormatter(
-                            isLetter: isLetter,
-                            onAdvance: () => _advanceExitBox(i, second),
-                          ),
-                        ],
-                        keyboardType: isLetter ? TextInputType.text : TextInputType.number,
-                        style: TextStyle(
-                          fontSize: fontSize,
-                          fontWeight: FontWeight.bold,
-                          color: isCheckDigit ? const Color(0xffb45309) : const Color(0xff0f172a),
-                        ),
-                        onTap: () {
-                          b[i].selection = TextSelection(baseOffset: 0, extentOffset: b[i].text.length);
-                        },
-                        onFieldSubmitted: (_) => _advanceExitBox(i, second),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          counterText: '',
-                          contentPadding: EdgeInsets.symmetric(vertical: isFull ? 4 : 8, horizontal: 0),
-                          filled: true,
-                          fillColor: isLetter
-                              ? const Color(0xffe9f3fa)
-                              : (isCheckDigit ? const Color(0xfffff8e1) : Colors.white),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                            borderSide: BorderSide(
-                              color: isCheckDigit ? Colors.amber.shade700 : Colors.grey.shade400,
-                              width: isCheckDigit ? 1.5 : 1.0,
-                            ),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                            borderSide: BorderSide(
-                              color: isCheckDigit ? Colors.amber.shade700 : Colors.grey.shade400,
-                              width: isCheckDigit ? 1.5 : 1.0,
-                            ),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                            borderSide: BorderSide(
-                              color: isCheckDigit ? Colors.amber.shade800 : const Color(0xff075a8d),
-                              width: 2.0,
-                            ),
-                          ),
-                        ),
-                        onChanged: (v) {
-                          setState(() {});
-                        },
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ),
-          );
-        },
-      ),
-      const SizedBox(height: 6),
-      if (isValid)
-        const Row(
-          children: [
-            Icon(Icons.check_circle, color: Color(0xff168846), size: 16),
-            SizedBox(width: 6),
-            Text('Numéro ISO 6346 conforme et vérifié',
-                style: TextStyle(fontSize: 12, color: Color(0xff168846), fontWeight: FontWeight.w600)),
-          ],
-        )
-      else if (checkDigitMismatch)
-        Row(
-          children: [
-            const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 16),
-            const SizedBox(width: 6),
-            Text('Chiffre calculé : $expected (saisi : ${b[10].text})',
-                style: const TextStyle(fontSize: 12, color: Colors.orange, fontWeight: FontWeight.w600)),
-            const SizedBox(width: 8),
-            ActionChip(
-              visualDensity: VisualDensity.compact,
-              label: Text('Corriger en $expected', style: const TextStyle(fontSize: 11)),
-              onPressed: () {
-                b[10].text = expected.toString();
-                setState(() {});
-                if (second) {
-                  iso2Focus.requestFocus();
-                  iso2Controller.selection = TextSelection(baseOffset: 0, extentOffset: iso2Controller.text.length);
-                } else {
-                  iso1Focus.requestFocus();
-                  iso1Controller.selection = TextSelection(baseOffset: 0, extentOffset: iso1Controller.text.length);
-                }
-              },
-            ),
-          ],
-        )
-      else if (currentNumber.length == 10 && expected != null)
-        Row(
-          children: [
-            const Icon(Icons.info_outline, color: Color(0xff075a8d), size: 16),
-            const SizedBox(width: 6),
-            Text('Chiffre de contrôle attendu : $expected',
-                style: const TextStyle(fontSize: 12, color: Color(0xff075a8d), fontWeight: FontWeight.w600)),
-            const SizedBox(width: 8),
-            ActionChip(
-              visualDensity: VisualDensity.compact,
-              label: Text('Appliquer $expected', style: const TextStyle(fontSize: 11)),
-              onPressed: () {
-                b[10].text = expected.toString();
-                setState(() {});
-                if (second) {
-                  iso2Focus.requestFocus();
-                  iso2Controller.selection = TextSelection(baseOffset: 0, extentOffset: iso2Controller.text.length);
-                } else {
-                  iso1Focus.requestFocus();
-                  iso1Controller.selection = TextSelection(baseOffset: 0, extentOffset: iso1Controller.text.length);
-                }
-              },
-            ),
-          ],
-        )
-      else if (!widget.isFullScreen)
-        const Text('4 lettres + 7 chiffres, avec chiffre de contrôle', style: TextStyle(fontSize: 11, color: Colors.grey)),
+  Widget exitContainerBoxes({bool second=false}){
+    final value=second?number2:number1;
+    return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Row(children:[Expanded(child:Text(second?'Conteneur 2 · ISO 6346 *':isTwin?'Conteneur 1 · ISO 6346 *':'Numéro du conteneur · ISO 6346 *',style:const TextStyle(fontWeight:FontWeight.w700))),
+        IconButton(tooltip:'Effacer le numéro',icon:const Icon(Icons.clear),onPressed:()=>setExitNumber('',second))]),
+      ContainerNumberField(key:ValueKey('exit-container-${second?2:1}'),value:value,focusNode:second?focus2[0]:focus1[0],
+        onChanged:(value)=>setExitNumber(value,second),
+        onSubmitted:()=>(second?iso2Focus:iso1Focus).requestFocus()),
     ]);
-  }
-
-  Future<void> _sendToPrinter(Uint8List bytes, {required String kind, required String visitId, required String plate}) async {
-    final fileName = 'Bon_${kind}_${plate.isNotEmpty ? plate : visitId}';
-    try {
-      final printerName = await SharedPreferencesAsync().getString('preferred_printer_name') ?? '';
-      if (printerName.isNotEmpty) {
-        final info = await Printing.info();
-        if (info.directPrint && info.canListPrinters) {
-          final printers = await Printing.listPrinters();
-          final matches = printers.where((p) => p.name == printerName);
-          if (matches.isNotEmpty) {
-            final printed = await Printing.directPrintPdf(
-              printer: matches.first,
-              onLayout: (_) => bytes,
-              name: fileName,
-            );
-            if (printed) return;
-          }
-        }
-      }
-      final printed = await Printing.layoutPdf(
-        onLayout: (_) => bytes,
-        name: fileName,
-      );
-      if (!printed) {
-        await Printing.sharePdf(bytes: bytes, filename: '$fileName.pdf');
-      }
-    } catch (_) {
-      await Printing.sharePdf(bytes: bytes, filename: '$fileName.pdf');
-    } finally {
-      if (widget.isFullScreen) {
-        FullscreenHelper.requestBrowserFullscreen();
-      }
-    }
   }
 
   Widget _buildExitBottomBar(TruckVisit? activeVisit) {
@@ -3677,417 +3172,40 @@ class _ExitScreenState extends State<ExitScreen> {
 }
 
 class BonConfirmationDialog extends StatelessWidget {
-  const BonConfirmationDialog({
-    super.key,
-    required this.bytes,
-    required this.kind,
-    required this.visitId,
-    this.title,
-    this.plate,
-    this.containerNumber,
-    this.containerNumber2,
-    this.onNewTruck,
-    this.onPrintOverride,
-  });
-
+  const BonConfirmationDialog({super.key,required this.bytes,required this.kind,required this.visitId,this.title,this.plate,this.containerNumber,this.containerNumber2,this.onNewTruck,this.onPrintOverride});
   final Uint8List bytes;
-  final String kind;
-  final String visitId;
-  final String? title;
-  final String? plate;
-  final String? containerNumber;
-  final String? containerNumber2;
+  final String kind,visitId;
+  final String? title,plate,containerNumber,containerNumber2;
   final VoidCallback? onNewTruck;
   final Future<void> Function()? onPrintOverride;
-
-  Future<void> _print() async {
-    if (onPrintOverride != null) {
-      await onPrintOverride!();
-      return;
-    }
-    final fileName = 'TCZ-$kind-$visitId.pdf';
-    try {
-      final printerName = await SharedPreferencesAsync().getString('preferred_printer_name') ?? '';
-      if (printerName.isNotEmpty) {
-        final info = await Printing.info();
-        if (info.directPrint && info.canListPrinters) {
-          final printers = await Printing.listPrinters();
-          final matches = printers.where((p) => p.name == printerName);
-          if (matches.isNotEmpty) {
-            final printed = await Printing.directPrintPdf(
-              printer: matches.first,
-              onLayout: (_) => bytes,
-              name: fileName,
-            );
-            if (printed) return;
-          }
-        }
-      }
-      final printed = await Printing.layoutPdf(
-        onLayout: (_) => bytes,
-        name: fileName,
-      );
-      if (!printed) {
-        await Printing.sharePdf(bytes: bytes, filename: fileName);
-      }
-    } catch (_) {
-      await Printing.sharePdf(bytes: bytes, filename: fileName);
-    }
-  }
-
-  Future<void> _download() async {
-    final fileName = 'TCZ-$kind-$visitId.pdf';
-    await Printing.sharePdf(bytes: bytes, filename: fileName);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isMobile = MediaQuery.sizeOf(context).width < 600;
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      backgroundColor: Colors.white,
-      insetPadding: EdgeInsets.symmetric(horizontal: isMobile ? 14 : 36, vertical: 24),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Header with success icon and title
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(9),
-                    decoration: BoxDecoration(
-                      color: const Color(0xff16a34a).withValues(alpha: 0.12),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.check_circle_rounded, color: Color(0xff16a34a), size: 28),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title ?? '${kind == 'ENTRÉE' ? 'Entrée' : (kind == 'SORTIE' ? 'Sortie' : kind)} enregistrée !',
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xff063e66),
-                          ),
-                        ),
-                        Text(
-                          'Bon #${visitId.length > 8 ? visitId.substring(0, 8) : visitId}',
-                          style: const TextStyle(fontSize: 12, color: Color(0xff64748b)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 20, color: Color(0xff94a3b8)),
-                    tooltip: 'Fermer',
-                    onPressed: () {
-                      Navigator.pop(context);
-                      onNewTruck?.call();
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-
-              // Summary Card (Plate, Container, Time)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: const Color(0xfff8fafc),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xffe2e8f0)),
-                ),
-                child: Column(
-                  children: [
-                    if (plate != null && plate!.isNotEmpty)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Plaque camion', style: TextStyle(fontSize: 12, color: Color(0xff64748b))),
-                          Text(plate!, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xff0f172a))),
-                        ],
-                      ),
-                    if (containerNumber != null && containerNumber!.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Conteneur 1', style: TextStyle(fontSize: 12, color: Color(0xff64748b))),
-                          Text(containerNumber!, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xff075a8d))),
-                        ],
-                      ),
-                    ],
-                    if (containerNumber2 != null && containerNumber2!.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Conteneur 2 (Twin)', style: TextStyle(fontSize: 12, color: Color(0xff64748b))),
-                          Text(containerNumber2!, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xff075a8d))),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-
-              // Button 1: Lancer l'impression et nouveau (Primary action)
-              FilledButton.icon(
-                key: const ValueKey('btn-print-and-new'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xff16a34a),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  elevation: 1,
-                ),
-                icon: const Icon(Icons.print_rounded, size: 20),
-                label: const Text(
-                  'Lancer l\'impression & Nouveau',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                ),
-                onPressed: () {
-                  Navigator.pop(context);
-                  _print();
-                  onNewTruck?.call();
-                },
-              ),
-              const SizedBox(height: 10),
-
-              // Button 2: Lancer l'impression seule
-              FilledButton.tonalIcon(
-                key: const ValueKey('btn-print-only'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xff075a8d).withValues(alpha: 0.12),
-                  foregroundColor: const Color(0xff075a8d),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                icon: const Icon(Icons.print_outlined, size: 19),
-                label: const Text(
-                  'Lancer l\'impression',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                ),
-                onPressed: _print,
-              ),
-              const SizedBox(height: 10),
-
-              // Button 3: Télécharger le PDF
-              OutlinedButton.icon(
-                key: const ValueKey('btn-download-pdf'),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  side: const BorderSide(color: Color(0xffcbd5e1)),
-                ),
-                icon: const Icon(Icons.download_rounded, size: 19, color: Color(0xff334155)),
-                label: const Text(
-                  'Télécharger le PDF',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xff334155)),
-                ),
-                onPressed: _download,
-              ),
-              const SizedBox(height: 12),
-
-              // Secondary actions: Aperçu PDF & Nouveau camion
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Flexible(
-                    child: TextButton.icon(
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: () {
-                        Navigator.pop(context);
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => BonPdfScreen(
-                              bytes: bytes,
-                              kind: kind,
-                              visitId: visitId,
-                              autoPrint: false,
-                            ),
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 16, color: Color(0xff64748b)),
-                      label: const Text(
-                        'Aperçu PDF',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: Color(0xff64748b)),
-                      ),
-                    ),
-                  ),
-                  Flexible(
-                    child: TextButton(
-                      key: const ValueKey('btn-new-truck-dismiss'),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: () {
-                        Navigator.pop(context);
-                        onNewTruck?.call();
-                      },
-                      child: const Text(
-                        'Nouveau camion →',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xff075a8d)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  @override Widget build(BuildContext context)=>AlertDialog(
+    title:Text(title??'$kind enregistrée !'),
+    content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+      if(plate!=null)Text('Camion : $plate'),
+      if(containerNumber!=null)SelectableText('Conteneur : $containerNumber'),
+      if(containerNumber2!=null)SelectableText('Conteneur 2 : $containerNumber2'),
+      const SizedBox(height:16),
+      FilledButton.icon(key:const ValueKey('btn-print-only'),icon:const Icon(Icons.print),label:const Text("Lancer l'impression"),onPressed:()async{
+        try{if(onPrintOverride!=null){await onPrintOverride!();}else{await Printing.layoutPdf(onLayout:(_)=>bytes,name:'ZPS-$kind-$visitId.pdf');}}
+        catch(_){if(context.mounted)message(context,"Impression indisponible. Réessayez ou téléchargez le PDF.");}
+      }),
+      const SizedBox(height:10),
+      OutlinedButton.icon(key:const ValueKey('btn-download-pdf'),icon:const Icon(Icons.download),label:const Text('Télécharger le PDF'),onPressed:()async{
+        try{await Printing.sharePdf(bytes:bytes,filename:'ZPS-$kind-$visitId.pdf');}
+        catch(_){if(context.mounted)message(context,'Téléchargement indisponible. Réessayez.');}
+      }),
+    ]),actions:[TextButton(key:const ValueKey('btn-new-truck-dismiss'),onPressed:(){Navigator.pop(context);onNewTruck?.call();},child:const Text('Fermer'))]);
 }
 
-class BonPdfScreen extends StatefulWidget {
-  const BonPdfScreen({
-    super.key,
-    required this.bytes,
-    required this.kind,
-    required this.visitId,
-    this.autoPrint = true,
-  });
+class BonPdfScreen extends StatelessWidget {
+  const BonPdfScreen({super.key,required this.bytes,required this.kind,required this.visitId,this.autoPrint=false});
   final Uint8List bytes;
-  final String kind, visitId;
+  final String kind,visitId;
   final bool autoPrint;
-
-  @override
-  State<BonPdfScreen> createState() => _BonPdfScreenState();
-}
-
-class _BonPdfScreenState extends State<BonPdfScreen> {
-  @override
-  void initState() {
-    super.initState();
-    if (widget.autoPrint) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _print();
-      });
-    }
-  }
-
-  Future<void> _print() async {
-    final fileName = 'TCZ-${widget.kind}-${widget.visitId}.pdf';
-    try {
-      final printed = await Printing.layoutPdf(
-        onLayout: (_) => widget.bytes,
-        name: fileName,
-      );
-      if (!printed && mounted) {
-        await Printing.sharePdf(
-          bytes: widget.bytes,
-          filename: fileName,
-        );
-      }
-    } catch (_) {
-      await Printing.sharePdf(
-        bytes: widget.bytes,
-        filename: fileName,
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final fileName = 'TCZ-${widget.kind}-${widget.visitId}.pdf';
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Bon ${widget.kind}'),
-        backgroundColor: const Color(0xff063e66),
-        foregroundColor: Colors.white,
-        actions: [
-          TextButton.icon(
-            icon: const Icon(Icons.download, color: Colors.white, size: 18),
-            label: const Text('Télécharger', style: TextStyle(color: Colors.white)),
-            onPressed: () => Printing.sharePdf(
-              bytes: widget.bytes,
-              filename: fileName,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xff16a34a),
-                foregroundColor: Colors.white,
-              ),
-              icon: const Icon(Icons.print, size: 18),
-              label: const Text('Imprimer'),
-              onPressed: _print,
-            ),
-          ),
-        ],
-      ),
-      body: PdfPreview(
-        maxPageWidth: 620,
-        initialPageFormat: PdfPageFormat.a5,
-        useActions: false,
-        build: (_) => widget.bytes,
-        allowPrinting: true,
-        allowSharing: true,
-        canChangeOrientation: false,
-        canChangePageFormat: false,
-        pdfFileName: fileName,
-      ),
-      bottomNavigationBar: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          border: Border(top: BorderSide(color: Color(0xffcbd5e1), width: 1)),
-        ),
-        child: SafeArea(
-          child: Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.download),
-                  label: const Text('Télécharger PDF'),
-                  onPressed: () => Printing.sharePdf(
-                    bytes: widget.bytes,
-                    filename: fileName,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xff075a8d),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  icon: const Icon(Icons.print),
-                  label: const Text('Lancer l\'impression', style: TextStyle(fontWeight: FontWeight.bold)),
-                  onPressed: _print,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  @override Widget build(BuildContext context)=>Scaffold(
+    appBar:AppBar(title:Text('Bon $kind')),
+    body:PdfPreview(maxPageWidth:620,initialPageFormat:PdfPageFormat.a5,useActions:false,build:(_)=>bytes,
+      allowPrinting:false,allowSharing:false,canChangeOrientation:false,canChangePageFormat:false,pdfFileName:'ZPS-$kind-$visitId.pdf'));
 }
 
 class VisitQueue extends StatelessWidget {
@@ -4347,7 +3465,7 @@ class _DataScreenState extends State<DataScreen> {
               if(!snapshot.hasData)return const CircularProgressIndicator();
               return Column(children:[for(final event in snapshot.data!)ListTile(
                 title:Text(event['action'].toString()),
-                subtitle:Text('${event['occurred_at']} · ${event['actor_id']}'))]);
+                subtitle:Text('${event['occurred_at']} · ${event['actor_name']??'Agent non renseigné'}'))]);
             }),
         ]))),
       actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Fermer'))],
@@ -4537,7 +3655,8 @@ class _FreepoolScreenState extends State<FreepoolScreen> {
       subtitle:Text('${values.length} conteneurs · ${total.toStringAsFixed(2)} EVP${FreepoolExport.missingEvp(values)==0?'':' connus · ${FreepoolExport.missingEvp(values)} à vérifier'}'),
       children:[
         for(final category in FreepoolExport.categories)
-          ListTile(dense:true,title:Text(category),trailing:Text(
+          if(category!='UNCLASSIFIED'||values.any((row)=>FreepoolExport.category(row)==category))
+          ListTile(dense:true,title:Text(category=='UNCLASSIFIED'?'Autres conteneurs':category),trailing:Text(
             '${values.where((row)=>FreepoolExport.category(row)==category).length} · ${totals[category]!.toStringAsFixed(2)} EVP${FreepoolExport.missingEvp(values.where((row)=>FreepoolExport.category(row)==category).toList())==0?'':' connus · à vérifier'}')),
       ],
     ));

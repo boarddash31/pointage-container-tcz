@@ -27,7 +27,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         if (!state.hasData) return const Center(child: CircularProgressIndicator());
         return ListView(shrinkWrap: true, children: [for (final event in state.data!)
           ListTile(title: Text('${event['action']} · ${event['occurred_at']}'),
-            subtitle: SelectableText('Agent : ${event['actor_id']}\n${event['details']}')),
+            subtitle: SelectableText('Agent : ${event['actor_name']??'Agent non renseigné'}\n${event['details']}')),
         ]);
       },
     )), ])), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Fermer'))],

@@ -31,13 +31,24 @@ test('both automatic Excel layouts classify four MSC containers as six EVP and e
   assert.ok(book.get('40 DV HC').includes('CONTAINER_2'));assert.ok([...book.values()].every(xml=>!xml.includes('CONTAINER_4')));
  }
 });
-test('custom versioned factors remain authoritative, missing ISO stays unclassified and no EVP is invented',async()=>{
+test('known lengths count without a report category, custom factors stay authoritative and recap has no unclassified column',async()=>{
  const r=raw();r.evpRules.push({size_feet:40,factor:2.5,effective_from:'2026-11-23'},{size_feet:40,factor:3,effective_from:'2026-11-25'});
  r.stock.push({container_number:'UNKNOWN',armateur_id:'MSC',iso_code:'22ZZ',arrived_at:window.from});
- const data=reportData(r,window,[],'MSC'),classification=stockClassification(data,window);assert.equal(classification.rows[2].evp,2.5);assert.equal(classification.rows.at(-1).evp,null);
- const book=sheets(await workbook(data,window,'MSC'));assert.equal(number(book.get('RECAP'),'K4'),5);assert.equal(number(book.get('RECAP'),'L4'),7);assert.equal(number(book.get('RECAP'),'M4'),1);
- assert.ok(book.get('NON CLASSES').includes('UNKNOWN'));
- const missing=reportData({...r,evpRules:[]},window,[],'MSC');assert.ok(stockClassification(missing,window).rows.every(row=>row.evp===null));
+ const data=reportData(r,window,[],'MSC'),classification=stockClassification(data,window);assert.equal(classification.rows[2].evp,2.5);assert.equal(classification.rows.at(-1).evp,1);
+ const book=sheets(await workbook(data,window,'MSC'));assert.equal(number(book.get('RECAP'),'K4'),5);assert.equal(number(book.get('RECAP'),'L4'),8);
+ assert.ok(!book.get('RECAP').includes('r="M4"'));assert.ok(!book.get('RECAP').includes('NON CLASSES'));
+ assert.ok(book.get('AUTRES CONTENEURS').includes('UNKNOWN'));
+ const missing=reportData({...r,evpRules:[]},window,[],'MSC');assert.equal(stockClassification(missing,window).rows.reduce((sum,row)=>sum+row.evp,0),7);
+});
+test('fallback categories and operational45 formats work without catalogues; truly unknown length stays pending',async()=>{
+ const r=raw();r.isoRules=[];r.evpRules=[];
+ r.stock=['22G1','45G1','55G1','L5G1','45R1','22ZZ','????'].map((iso,i)=>({container_number:'FALLBACK_'+i,armateur_id:'MSC',iso_code:iso,arrived_at:window.from}));
+ const data=reportData(r,window,[],'MSC'),rows=stockClassification(data,window).rows;
+ assert.deepEqual(rows.map(row=>row.evp),[1,2,2,2,2,1,null]);
+ assert.deepEqual(rows.map(row=>row.category),['20 DV','40 DV HC','40 DV HC','40 DV HC','FRIGO 40','NON CLASSES','NON CLASSES']);
+ const book=sheets(await workbook(data,window,'MSC'));assert.equal(number(book.get('RECAP'),'K4'),7);assert.equal(number(book.get('RECAP'),'L4'),10);
+ assert.ok(book.get('AUTRES CONTENEURS').includes('FALLBACK_6'));assert.match(book.get('RECAP'),/1 conteneur\(s\)/);assert.ok(!book.get('RECAP').includes('r="M4"'));
+ r.evpRules=[{size_feet:40,factor:0,effective_from:'1900-01-01'}];assert.throws(()=>stockClassification(reportData(r,window,[],'MSC'),window),/invalid_evp_rule/);
 });
 test('EVP summary keeps distinct business clients even when they share the same display name',async()=>{
  const r=raw();r.clients.push({id:'client-b',name:'Client A'});r.stock[2].client_id='client-b';r.stock[3].client_id='client-b';
@@ -54,6 +65,6 @@ test('scheduled worker attachment uses the same classification and sends once wi
  store.db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify(saved),job.id);
  assert.equal(store.job(job.id).layout,'shift_client');
  assert.equal(store.enqueueDue(new Date(Date.now()+120000)),1);
- let sends=0;const worker=new Worker(store,{configured:true,snapshot:async w=>{const r=raw();for(const row of r.stock)row.arrived_at=w.from;for(const rule of [...r.isoRules,...r.evpRules])rule.effective_from='1900-01-01';return r;}},{available:true,send:async(config,message)=>{sends++;const book=sheets(message.attachment);assert.equal(number(book.get('RECAP'),'K4'),4);assert.equal(number(book.get('RECAP'),'L4'),6);assert.ok(!message.attachment.includes(Buffer.from('CMACGM')));return {accepted:1,rejected:0};}});
+ let sends=0;const worker=new Worker(store,{configured:true,snapshot:async w=>{const r=raw();r.stock.push({container_number:'UNKNOWN_TYPE',armateur_id:'MSC',iso_code:'22ZZ',arrived_at:w.from});for(const row of r.stock)row.arrived_at=w.from;for(const rule of [...r.isoRules,...r.evpRules])rule.effective_from='1900-01-01';return r;}},{available:true,send:async(config,message)=>{sends++;const book=sheets(message.attachment);assert.equal(number(book.get('RECAP'),'K4'),5);assert.equal(number(book.get('RECAP'),'L4'),7);assert.ok(book.get('AUTRES CONTENEURS').includes('UNKNOWN_TYPE'));assert.ok(!book.get('RECAP').includes('r="M4"'));assert.ok(!message.attachment.includes(Buffer.from('CMACGM')));return {accepted:1,rejected:0};}});
  await worker.tick();await worker.tick();worker.stop();assert.equal(sends,1);assert.equal(store.runs()[0].state,'accepted');assert.equal(store.job(job.id).enabled,false);
 });

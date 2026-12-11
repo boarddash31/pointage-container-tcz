@@ -58,8 +58,8 @@ public static class ApplicationEndpoints
             var expected=config["Integrations:Key"];
             var supplied=context.Request.Headers["X-Pointage-Integration-Key"].ToString();
             if(operation is not ("report-snapshot" or "clients" or "operators" or "codeco")||expected is null||expected.Length<43||supplied.Length>256||
-                !CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(expected)),SHA256.HashData(Encoding.UTF8.GetBytes(supplied)))||
-                !Guid.TryParse(config["Integrations:ActorId"],out var actor))return Results.Unauthorized();
+                !CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(expected)),SHA256.HashData(Encoding.UTF8.GetBytes(supplied))))return Results.Unauthorized();
+            var actor=await db.IntegrationActor(ct);
             return Results.Content(await Read(operation,context.Request,actor,db,ct),"application/json");
         });
     }

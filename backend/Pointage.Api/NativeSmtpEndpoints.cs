@@ -69,8 +69,8 @@ public static class NativeSmtpEndpoints
             var supplied = context.Request.Headers["X-Pointage-Integration-Key"].ToString();
             if (context.Connection.RemoteIpAddress is not { } remote || !IPAddress.IsLoopback(remote)
                 || expected is not { Length: >= 43 and <= 256 } || supplied.Length > 256
-                || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(expected)), SHA256.HashData(Encoding.UTF8.GetBytes(supplied)))
-                || !Guid.TryParse(config["Integrations:ActorId"], out var actor)) return Error("access_denied", false, 403);
+                || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(expected)), SHA256.HashData(Encoding.UTF8.GetBytes(supplied)))) return Error("access_denied", false, 403);
+            var actor=await db.IntegrationActor(ct);
             using (var user = JsonDocument.Parse(await db.Json("api.user_context", actor, ct))) {
                 var root = user.RootElement;
                 if (!root.TryGetProperty("active", out var active) || active.ValueKind != JsonValueKind.True

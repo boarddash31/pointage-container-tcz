@@ -50,17 +50,13 @@ class DocumentService {
     String? warning;
     if(bridgeUrl.isNotEmpty){
       try{
-        final result=await archiveWithBridge(document,print:bridgeAutoPrint);
+        final result=await archiveWithBridge(document,print:false);
         shareReady=result!=null;
         printed=result?['print_status']=='submitted_to_printer';
         if(result?['print_status']=='already_requested'){
           warning='Impression déjà demandée au pont : vérifier la file imprimante.';
         }
       }catch(e){warning='Archive réseau / impression indisponible : $e';}
-    }
-    if(!printed&&!bridgeAutoPrint){
-      try{printed=await printPreferredLatest(visitId,kind);}
-      catch(e){warning='Impression locale indisponible : $e';}
     }
     return DocumentOutcome(
       shareReady:shareReady,

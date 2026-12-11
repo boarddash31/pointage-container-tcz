@@ -82,6 +82,17 @@ class _AdminScreenState extends State<AdminScreen> {
     }
   }
 
+  Future<void> deleteAgent(Map<String,dynamic> profile)async{
+    final confirmed=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+      title:const Text('Supprimer ce compte ?'),
+      content:Text('${profile['display_name']??profile['username']}\nL’accès sera supprimé. Les opérations et leur auteur restent dans l’historique.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Annuler')),
+        FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Supprimer'))]));
+    if(confirmed!=true||!mounted)return;
+    try{await widget.repository.deleteAgent(profile['id'] as String,expectedVersion:(profile['version'] as int?)??0);if(mounted){refresh();message(context,'Compte supprimé. Historique conservé.');}}
+    catch(e){if(mounted)message(context,'Suppression refusée : $e');}
+  }
+
   void sendWhatsAppInvite({
     required String name,
     required String phone,
@@ -128,7 +139,7 @@ class _AdminScreenState extends State<AdminScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Renseignez les détails du collaborateur. Le numéro de téléphone servira d\'identifiant.',
+                  const Text('Renseignez les détails du collaborateur et son identifiant de connexion.',
                     style: TextStyle(fontSize: 12, color: Color(0xff64748b))),
                   const SizedBox(height: 14),
                   Row(
@@ -173,7 +184,6 @@ class _AdminScreenState extends State<AdminScreen> {
                     items: const [
                       DropdownMenuItem(value: 'gate', child: Text('AGENT GATE (Entrée et Sortie)')),
                       DropdownMenuItem(value: 'admin', child: Text('SUPERVISEUR TCZ (Admin)')),
-                      DropdownMenuItem(value: 'engin', child: Text('AGENT ENGIN (Manutention)')),
                     ],
                     onChanged: (val) {
                       if (val != null) update(() => role = val);
@@ -318,7 +328,7 @@ class _AdminScreenState extends State<AdminScreen> {
     final currentRoles = (profile['user_roles'] as List).map((x) => x['role'].toString()).toList();
     String selectedRole = currentRoles.contains('admin') ? 'admin'
         : currentRoles.any(GateRole.isGate) ? 'gate'
-        : currentRoles.contains('engin') ? 'engin' : 'gate';
+        : currentRoles.contains('viewer') ? 'viewer' : 'gate';
     bool isActive = profile['active'] != false;
     bool saving = false;
 
@@ -383,7 +393,7 @@ class _AdminScreenState extends State<AdminScreen> {
                     decoration: const InputDecoration(labelText: 'Poste & Habilitation *', border: OutlineInputBorder()),
                     items: const [
                       DropdownMenuItem(value: 'gate', child: Text('Agent Gate (Entrée et Sortie)')),
-                      DropdownMenuItem(value: 'engin', child: Text('Conducteur Engin (Parc)')),
+                      DropdownMenuItem(value: 'viewer', child: Text('Consultation')),
                       DropdownMenuItem(value: 'admin', child: Text('SUPERVISEUR TCZ (Admin)')),
                     ],
                     onChanged: (val) {
@@ -1154,7 +1164,7 @@ class _AdminScreenState extends State<AdminScreen> {
                         BoxShadow(color: Color(0x040f172a), blurRadius: 6, offset: Offset(0, 2)),
                       ],
                     ),
-                    child: Theme(
+                    child: Material(type:MaterialType.transparency,child:Theme(
                       data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
                       child: ExpansionTile(
                         leading: CircleAvatar(
@@ -1249,6 +1259,9 @@ class _AdminScreenState extends State<AdminScreen> {
                               tooltip: 'Modifier ce collaborateur',
                               onPressed: () => openEditAgentDialog(p),
                             ),
+                            if(widget.repository.usesSql)IconButton(
+                              tooltip:'Supprimer ce compte',icon:const Icon(Icons.delete_outline,color:Colors.red,size:20),
+                              onPressed:()=>deleteAgent(p)),
                             if (p['phone'] != null && (p['phone'] as String).isNotEmpty)
                               IconButton(
                                 icon: const Icon(Icons.message_rounded, color: Color(0xff16a34a), size: 20),
@@ -1274,7 +1287,6 @@ class _AdminScreenState extends State<AdminScreen> {
                               children: [
                                 for (final role in [
                                   ('gate', 'Agent Gate (Entrée et Sortie)', Icons.swap_horiz_rounded, const Color(0xff0284c7)),
-                                  ('engin', 'Engin (Levage & manutention Yard)', Icons.handyman_rounded, const Color(0xffea580c)),
                                   ('viewer', 'Consultation (Lecture seule & rapports)', Icons.visibility_outlined, const Color(0xff64748b)),
                                   ('admin', 'Administration (Accès complet & rôles)', Icons.admin_panel_settings_outlined, const Color(0xff8b5cf6)),
                                 ])
@@ -1292,7 +1304,7 @@ class _AdminScreenState extends State<AdminScreen> {
                           ),
                         ],
                       ),
-                    ),
+                    )),
                   ),
               ],
             );

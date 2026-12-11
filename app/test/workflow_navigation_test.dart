@@ -88,9 +88,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Enregistrement de l’entrée'), findsOneWidget);
-    expect(tester.widgetList<TextField>(find.byType(TextField))
-        .where((field) => field.inputFormatters?.any(
-          (formatter) => formatter is SingleCharOverrideFormatter) == true).length, 11);
+    expect(find.byKey(const ValueKey('entry-container-1')),findsOneWidget);
 
     // Engin is hidden from header
     expect(find.text('Engin'), findsNothing);
@@ -300,7 +298,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('BonPdfScreen displays PDF preview with print action', (tester) async {
+  testWidgets('PDF preview offers no print or download action outside confirmation', (tester) async {
     final samplePdf = Uint8List.fromList([0x25, 0x50, 0x44, 0x46]); // %PDF
     await tester.pumpWidget(MaterialApp(
       home: BonPdfScreen(
@@ -313,7 +311,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Bon ENTRÉE'), findsOneWidget);
-    expect(find.byIcon(Icons.print), findsWidgets);
+    expect(find.byIcon(Icons.print), findsNothing);
+    expect(find.byIcon(Icons.download), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -348,7 +347,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('BonConfirmationDialog presents print-and-new, print, download and triggers onNewTruck', (tester) async {
+  testWidgets('confirmation opens without printing and offers only print and download', (tester) async {
     final samplePdf = Uint8List.fromList([0x25, 0x50, 0x44, 0x46]); // %PDF
     var printOverrideCalled = false;
     var newTruckCalled = false;
@@ -373,21 +372,22 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('Entrée enregistrée !'), findsOneWidget);
-    expect(find.text('12345-A-1'), findsOneWidget);
-    expect(find.text('MSCU1234567'), findsOneWidget);
-    expect(find.text('TGHU7654321'), findsOneWidget);
+    expect(find.text('ENTRÉE enregistrée !'), findsOneWidget);
+    expect(find.textContaining('12345-A-1'), findsOneWidget);
+    expect(find.textContaining('MSCU1234567'), findsOneWidget);
+    expect(find.textContaining('TGHU7654321'), findsOneWidget);
 
-    expect(find.byKey(const ValueKey('btn-print-and-new')), findsOneWidget);
+    expect(printOverrideCalled,isFalse);
+    expect(find.byKey(const ValueKey('btn-print-and-new')), findsNothing);
     expect(find.byKey(const ValueKey('btn-print-only')), findsOneWidget);
     expect(find.byKey(const ValueKey('btn-download-pdf')), findsOneWidget);
-    expect(find.text('Aperçu PDF'), findsOneWidget);
+    expect(find.text('Aperçu PDF'), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('btn-print-and-new')));
+    await tester.tap(find.byKey(const ValueKey('btn-print-only')));
     await tester.pumpAndSettle();
 
     expect(printOverrideCalled, isTrue);
-    expect(newTruckCalled, isTrue);
+    expect(newTruckCalled, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

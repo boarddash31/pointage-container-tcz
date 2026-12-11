@@ -45,5 +45,10 @@ public static class AccountEndpoints
             if (input.ExpectedVersion < 1 || !AccountRules.Password(input.Password)) return Invalid();
             return Results.Content(await accounts.Reset(await actors.Resolve(user, ct), id, input, ct), "application/json");
         });
+        admin.MapPost("/{id:guid}/delete", async (Guid id, DeleteAccountInput input, ClaimsPrincipal user, ActorResolver actors, PointageDb db, CancellationToken ct) => {
+            if(input.ExpectedVersion<0)return Invalid();
+            return Results.Content(await db.Json("api.account_delete",await actors.Resolve(user,ct),ct,
+                PointageDb.Uuid("@UserId",id),PointageDb.Number("@ExpectedVersion",input.ExpectedVersion)),"application/json");
+        });
     }
 }

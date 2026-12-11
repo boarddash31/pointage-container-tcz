@@ -43,6 +43,7 @@ function stamp(root){
  for(const value of ['sql-json-stream-v2','console-file','api.update_order_deadline','container-reference'])
   if(!api.includes(Buffer.from(value,'utf16le')))throw Error('API compilee incomplete : '+value);
  if(m.manualReceiptWithoutN4&&!api.includes(Buffer.from('api.reference_catalog','utf16le')))throw Error('API compilee incomplete : saisie directe Agent Gate.');
+ if(m.opsUsability&&!api.includes(Buffer.from('api.account_delete','utf16le')))throw Error('API compilee incomplete : gestion comptes V14.');
  for(const f of m.files.filter(f=>f.path.startsWith('_interne/SQL/')))
   if(!setup.includes(Buffer.from(path.basename(f.path),'utf16le')))throw Error('Outil SQL compile incomplet : '+path.basename(f.path));
  fs.writeFileSync(path.join(root,'_interne/COMPILE.json'),JSON.stringify({release:m.release,layout:m.layout,source_sha256:sourceFingerprint(root,m),

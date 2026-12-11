@@ -9,6 +9,10 @@ public sealed class PointageDb(string connectionString)
     public static SqlParameter Uuid(string name, Guid value) => new(name, SqlDbType.UniqueIdentifier) { Value = value };
     public static SqlParameter Text(string name, string? value, int length = -1) => new(name, SqlDbType.NVarChar, length) { Value = (object?)value ?? DBNull.Value };
     public static SqlParameter Number(string name, int value) => new(name, SqlDbType.Int) { Value = value };
+    public async Task<Guid> IntegrationActor(CancellationToken ct){
+        var value=await Scalar("api.runtime_integration_actor",ct);
+        return Guid.TryParse(value?.ToString(),out var id)&&id!=Guid.Empty?id:throw new UnauthorizedAccessException("Active local Admin required.");
+    }
 
     public async Task<object?> Scalar(string procedure, CancellationToken cancellation, params SqlParameter[] parameters)
     {

@@ -380,6 +380,11 @@ class SqlPointageRepository extends PointageRepository {
   Future<List<Map<String, dynamic>>> documents() async =>
       _rows(await read('documents'));
   @override
+  Future<void> deleteAgent(String id,{required int expectedVersion})async{
+    await api.request('POST','api/users/$id/delete',body:{'expected_version':expectedVersion});
+    _accounts.remove(id);
+  }
+  @override
   Future<Map<String, dynamic>> createAgent({
     required String phone,
     required String firstName,

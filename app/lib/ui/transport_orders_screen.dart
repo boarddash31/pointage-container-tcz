@@ -57,6 +57,17 @@ class _TransportOrdersScreenState extends State<TransportOrdersScreen> {
     if (saved == true) await load();
   }
 
+  Future<void> chooseOrder(TransportOrder order)async{
+    final available=order.items.where((i)=>i.active&&!i.expired&&i.remaining>0).toList();
+    if(available.isEmpty)return;
+    if(available.length==1){Navigator.pop(context,available.single);return;}
+    final selected=await showModalBottomSheet<TransportOrderItem>(context:context,showDragHandle:true,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      ListTile(title:Text('${order.kind} ${order.reference}'),subtitle:const Text('Choisissez un article')),
+      for(final item in available)ListTile(title:Text('${item.armateur} · ${item.iso}'),subtitle:Text('${item.remaining} disponibles'),onTap:()=>Navigator.pop(sheet,item)),
+    ])));
+    if(selected!=null&&mounted)Navigator.pop(context,selected);
+  }
+
   Future<void> editDeadline(TransportOrder order) async {
     final picked=await showDatePicker(context:context,initialDate:DateTime.tryParse(order.validUntil??'')??DateTime.now(),
       firstDate:DateTime(2000),lastDate:DateTime(2100),helpText:order.deadlineLabel);
@@ -102,16 +113,11 @@ class _TransportOrdersScreenState extends State<TransportOrdersScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => edit(),
-        icon: const Icon(Icons.add),
-        label: Text('Créer un $kind'),
-      ),
       body: Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
-            child: TextField(
+            child: Row(children:[Expanded(child:TextField(
               decoration: const InputDecoration(
                 prefixIcon: Icon(
                   Icons.search,
@@ -119,7 +125,7 @@ class _TransportOrdersScreenState extends State<TransportOrdersScreen> {
                 ),
               ),
               onChanged: (v) => setState(() => query = v),
-            ),
+            )),const SizedBox(width:12),FilledButton.icon(onPressed:()=>edit(),icon:const Icon(Icons.add),label:Text('Créer un $kind'))]),
           ),
           if (loading) const LinearProgressIndicator(),
           if (error != null) Text('Chargement impossible : $error'),
@@ -136,6 +142,7 @@ class _TransportOrdersScreenState extends State<TransportOrdersScreen> {
                       child: Column(
                         children: [
                           ListTile(
+                            onTap:()=>chooseOrder(o),
                             title: Text('${o.kind} ${o.reference}'),
                             subtitle: Text(
                               '${o.items.length} article(s) · Quantité totale : ${o.items.fold<int>(0, (n, i) => n + i.quantity)}${o.validUntil==null?'':'\n${o.deadlineLabel} : ${o.validUntil}${o.expired?' · EXPIRÉ':''}'}',
@@ -152,6 +159,7 @@ class _TransportOrdersScreenState extends State<TransportOrdersScreen> {
                               label:Text('Modifier la date · ${o.kind}'))),
                           for (final i in o.items)
                             ListTile(
+                              onTap:i.active&&!i.expired&&i.remaining>0?()=>Navigator.pop(context,i):null,
                               title: Text('${i.armateur} · ISO ${i.iso}'),
                               subtitle: Text(
                                 'Autorisés : ${i.quantity}\nRéservés : ${i.reserved} · Effectués : ${i.completed} · Disponibles : ${i.remaining}${i.expired?'\nOrdre expiré : utilisation bloquée':!i.active?'\nOrdre inactif':i.remaining<=0?'\nQuantité épuisée':''}',
