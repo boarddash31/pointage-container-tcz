@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<OutgoingMessageRequest>
+  <requestType>Manuelle</requestType>
+  <clientId>MSCMAR</clientId>
+  <messageType>CODECO</messageType>
+  <dateRangeFrom>2026-12-01</dateRangeFrom>
+  <rangeFrom>00:00:00</rangeFrom>
+  <dateRangeTo>2026-12-11</dateRangeTo>
+  <rangeTo>23:59:00</rangeTo>
+  <voyageNumber></voyageNumber>
+  <terminalId>ZPS</terminalId>
+  <requestGenerationDate>2026-12-11T16:38Z</requestGenerationDate>
+</OutgoingMessageRequest>

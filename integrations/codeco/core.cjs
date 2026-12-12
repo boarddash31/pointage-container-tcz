@@ -37,6 +37,7 @@ function configCheck(config){
 function parseRequest(input,config){
   configCheck(config);
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!FIELDS.includes(k)))fail('invalid_request_shape');
+  input={documentType:'',schema:'',...input};
   for(const key of FIELDS)if(!Object.hasOwn(input,key))fail('missing_request_field');else text(input[key]);
   // Each subscriber owns its subscription; unrelated requests are committed without a reply.
   if(input.clientId!==config.clientId||input.terminalId!==config.terminalId||input.messageType!=='CODECO')return null;

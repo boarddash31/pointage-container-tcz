@@ -3,6 +3,16 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {parseRequest,movementsFor,buildResponse,localInstant,SCHEMA,DOCUMENT_TYPE}=require('../core.cjs');
 const {config,request,row,sampleRows}=require('./fixtures.cjs');
 const parsed=()=>parseRequest(request,config);
+test('only schema and documentType may be omitted, with identical request identity and unchanged business validation',()=>{
+  for(const fields of [['schema'],['documentType'],['schema','documentType']]){
+    const omitted={...request};for(const field of fields)delete omitted[field];
+    assert.deepEqual(parseRequest(omitted,config),parsed());
+  }
+  for(const field of Object.keys(request).filter(k=>!['schema','documentType'].includes(k))){
+    const omitted={...request};delete omitted[field];assert.throws(()=>parseRequest(omitted,config),/missing_request_field/);
+  }
+  for(const field of ['schema','documentType'])assert.throws(()=>parseRequest({...request,[field]:null},config),/invalid_text/);
+});
 test('request echo retains lexical parameters, ignores other clients/types/terminals',()=>{
   assert.deepEqual(parsed().parameters,request);
   for(const change of [{clientId:'OTHER'},{terminalId:'OTHER'},{messageType:'COARRI'}])assert.equal(parseRequest({...request,...change},config),null);

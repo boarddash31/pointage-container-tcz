@@ -5,6 +5,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
 import java.util.Hashtable;
 import java.util.Map;
 import javax.jms.Connection;
@@ -21,6 +23,8 @@ import javax.naming.InitialContext;
 
 /** JMS 1.1 bridge. Vendor JARs must be provided by webMethods IT, never downloaded from an unofficial source. */
 public final class CodecoGateway {
+    static String safeCode(String value){return value!=null&&value.matches("[A-Za-z0-9_.:/+\\-]{1,100}")?value:"invalid";}
+    static void trace(String event,String id,String details){System.out.println(event+" time="+Instant.now()+" trace="+id+" "+details);}
     private static String required(String key){String value=System.getenv(key);if(value==null||value.isBlank())throw new IllegalArgumentException("missing_configuration");return value;}
     private static String optional(String key,String fallback){String value=System.getenv(key);return value==null||value.isBlank()?fallback:value;}
     private static final String REQUEST_TOPIC="logistic/outgoingMessagesRequest/xmlOutgoingMessagesRequestTopic";
@@ -58,16 +62,21 @@ public final class CodecoGateway {
             HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).followRedirects(HttpClient.Redirect.NEVER).build();
             connection.start();
             System.out.println("CODECO gateway ready; durable subscription active.");
+            System.out.println("CODECO tracing enabled: zps-codeco-trace-20261211-v1 (UTC timestamps).");
+            System.out.println("CODECO XML compatibility: zps-codeco-xml-20261211-v2 (schema/documentType optional).");
             while(!Thread.currentThread().isInterrupted()){
                 phase="RECEIVE";
                 Message incoming=consumer.receive(1000);if(incoming==null)continue;
+                String traceId=UUID.randomUUID().toString();
                 try{
+                    trace("CODECO_REQUEST_RECEIVED",traceId,"message_type="+(incoming instanceof TextMessage?"TextMessage":"unsupported"));
                     phase="REQUEST_XML";
                     if(!(incoming instanceof TextMessage))throw new IllegalArgumentException("request_is_not_text");
                     Map<String,String> criteria=RequestParser.request(((TextMessage)incoming).getText());
+                    trace("CODECO_REQUEST_ROUTING",traceId,"clientId="+safeCode(criteria.get("clientId"))+" terminalId="+safeCode(criteria.get("terminalId"))+" messageType="+safeCode(criteria.get("messageType")));
                     String body=RequestParser.json(criteria);
                     HttpRequest request=HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(90))
-                        .header("Authorization","Bearer "+token).header("Content-Type","application/json")
+                        .header("Authorization","Bearer "+token).header("Content-Type","application/json").header("X-Codeco-Trace-Id",traceId)
                         .POST(HttpRequest.BodyPublishers.ofString(body,StandardCharsets.UTF_8)).build();
                     phase="CODECO_HTTP";HttpResponse<InputStream> reply=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
                     String xml;
@@ -75,7 +84,8 @@ public final class CodecoGateway {
                         byte[] bytes=stream.readNBytes(16000001);if(bytes.length>16000000)throw new IllegalArgumentException("response_limit");
                         xml=new String(bytes,StandardCharsets.UTF_8);
                     }
-                    if(reply.statusCode()==204){session.commit();continue;}
+                    trace("CODECO_API_RESPONSE",traceId,"status="+reply.statusCode()+" movements="+safeCode(reply.headers().firstValue("X-Codeco-Movement-Count").orElse("unknown"))+" error="+safeCode(reply.headers().firstValue("X-Codeco-Error-Code").orElse("none")));
+                    if(reply.statusCode()==204){phase="JMS_COMMIT_IGNORED";session.commit();trace("CODECO_REQUEST_IGNORED",traceId,"reason="+safeCode(reply.headers().firstValue("X-Codeco-Ignore-Reason").orElse("outside_scope")));continue;}
                     if(reply.statusCode()!=200){System.err.println("CODECO API HTTP status: "+reply.statusCode());throw new IllegalStateException("api_rejected_request");}
                     phase="RESPONSE_XML";
                     RequestParser.validateResponse(xml,criteria);
@@ -85,8 +95,10 @@ public final class CodecoGateway {
                     response.setJMSCorrelationID(correlation==null?incoming.getJMSMessageID():correlation);
                     producer.send(response);
                     phase="JMS_COMMIT";session.commit(); // Receive acknowledgement and reply publication share ONE broker transaction.
+                    trace("CODECO_RESPONSE_COMMITTED",traceId,"published=true");
                     System.out.println("CODECO response committed to broker; downstream MSC delivery is tracked by webMethods.");
                 }catch(Exception failed){
+                    trace("CODECO_REQUEST_FAILED",traceId,"phase="+phase+" type="+safeCode(failed.getClass().getSimpleName()));
                     try{session.rollback();}catch(Exception ignored){}
                     // Stop instead of acknowledging/loss or an endless poison-message loop. IT recovery/DLQ policy owns retries.
                     throw new IllegalStateException("request_failed_unacknowledged",failed);

@@ -57,7 +57,12 @@ public final class RequestParser {
             }else if(child.getNodeType()!=Node.COMMENT_NODE&& !child.getTextContent().trim().isEmpty())
                 throw new IllegalArgumentException("request_text");
         }
-        if(values.size()!=FIELDS.length)throw new IllegalArgumentException("missing_request_field");
+        for(String name:FIELDS){
+            if(values.containsKey(name))continue;
+            // Routing metadata is generated on the response; webMethods may omit it on requests.
+            if(name.equals("documentType")||name.equals("schema"))values.put(name,"");
+            else throw new IllegalArgumentException("missing_request_field");
+        }
         return values;
     }
     private static Element one(Element parent,String name){

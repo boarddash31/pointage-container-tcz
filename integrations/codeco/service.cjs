@@ -23,7 +23,8 @@ class CodecoService {
     return value;
   }
   async process(parameters){
-    const request=parseRequest(parameters,this.config);if(!request)return {ignored:true};
+    const request=parseRequest(parameters,this.config);
+    if(!request)return {ignored:true,reason:parameters.clientId!==this.config.clientId?'client_id_mismatch':parameters.terminalId!==this.config.terminalId?'terminal_id_mismatch':'message_type_mismatch'};
     if(this.pending.has(request.key))return this.pending.get(request.key);
     const work=(async()=>{
       const previous=await this.cache.get(request.key);if(previous)return {...this.check(previous,request.key),cached:true,key:request.key};
